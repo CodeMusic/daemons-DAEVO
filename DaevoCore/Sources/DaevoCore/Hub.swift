@@ -2,6 +2,8 @@ import Foundation
 
 public enum HubError: Error, Equatable, Sendable {
     case unreachable
+    /// the system would not send plain http to this address
+    case blocked
     /// the hub no longer takes this key
     case forgotten
     /// the hub's own words
@@ -78,6 +80,8 @@ public struct Hub: Sendable {
             (data, response) = try await session.data(for: request)
         } catch let error where error is CancellationError || (error as? URLError)?.code == .cancelled {
             throw CancellationError()
+        } catch let error as URLError where error.code == .appTransportSecurityRequiresSecureConnection {
+            throw HubError.blocked
         } catch {
             throw HubError.unreachable
         }

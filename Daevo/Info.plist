@@ -5,4 +5,6 @@
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <!-- DRAFT -->
 <key>NSLocalNetworkUsageDescription</key><string>DAEVO talks to your household's hub on your home network.</string>
+<!-- only the system's own https -->
+<key>ITSAppUsesNonExemptEncryption</key><false/>
 </dict></plist>
