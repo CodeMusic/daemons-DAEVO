@@ -1,0 +1,60 @@
+import Testing
+@testable import DaevoCore
+
+func video(codec: String = "h264", profile: String? = nil, fps: Double? = nil, primaries: String? = nil, transfer: String? = nil,
+           hdr: String? = nil, dolbyVision: Facts.DolbyVision? = nil, mastering: Facts.Mastering? = nil) -> Facts.Video {
+    Facts.Video(codec: codec, profile: profile, width: 1920, height: 1080, fps: fps, primaries: primaries, transfer: transfer,
+                hdr: hdr, dolbyVision: dolbyVision, mastering: mastering)
+}
+
+func audio(_ codec: String, profile: String? = nil, channels: Int? = nil, layout: String? = nil, lossless: Bool? = nil) -> Facts.Audio {
+    Facts.Audio(codec: codec, profile: profile, channels: channels, layout: layout, lossless: lossless, first: false)
+}
+
+@Suite struct ReadoutTests {
+    @Test func theSpecsLine() throws {
+        let facts: Facts = try decoded(filmFacts)
+        #expect(Readout.file(facts) == [
+            "HEVC Main 10 · 3840x2160 · 23.976 · HDR10 (1000 / 0.005 nits) · BT.2020 / PQ · 62.4 Mb/s avg",
+            "audio: TrueHD 7.1 · lossless",
+        ])
+    }
+
+    @Test func nothingStated() throws {
+        let facts: Facts = try decoded(bareFacts)
+        #expect(Readout.file(facts) == ["H264 · 1920x1080"])
+    }
+
+    @Test func dolbyVisionNamesItsProfile() {
+        let v = video(hdr: "dolby vision", dolbyVision: .init(profile: 8, level: 6, compatibility: 1))
+        #expect(Readout.file(Facts(video: v)) == ["H264 · 1920x1080 · Dolby Vision profile 8"])
+    }
+
+    @Test func theHdrKindsAndCurves() {
+        #expect(Readout.file(Facts(video: video(transfer: "arib-std-b67", hdr: "hlg"))) == ["H264 · 1920x1080 · HLG · HLG"])
+        #expect(Readout.file(Facts(video: video(hdr: "hdr10+"))) == ["H264 · 1920x1080 · HDR10+"])
+        #expect(Readout.file(Facts(video: video(primaries: "bt709", transfer: "bt709", hdr: "sdr"))) == ["H264 · 1920x1080 · SDR · BT.709 / BT.709"])
+        #expect(Readout.file(Facts(video: video(primaries: "smpte432"))) == ["H264 · 1920x1080 · smpte432"])
+    }
+
+    @Test func wholeFrameRatesAndNoMinimum() {
+        let v = video(fps: 24, hdr: "hdr10", mastering: .init(maxNits: 4000, minNits: 0))
+        #expect(Readout.file(Facts(video: v)) == ["H264 · 1920x1080 · 24 · HDR10 (4000 / 0 nits)"])
+    }
+
+    @Test func aTrackNotKnownToBeLosslessSaysNothingOfIt() {
+        #expect(Readout.file(Facts(video: video(), audio: [audio("wavpack", layout: "stereo")]))
+                == ["H264 · 1920x1080", "audio: WAVPACK stereo"])
+    }
+
+    @Test func oneLineATrack() {
+        let tracks = [
+            audio("dts", profile: "DTS-HD MA", channels: 6, layout: "5.1(side)", lossless: true),
+            audio("ac3", channels: 6, lossless: false),
+            audio("pcm_s24le", lossless: true),
+        ]
+        #expect(Readout.file(Facts(video: video(), audio: tracks)).dropFirst() == [
+            "audio: DTS-HD MA 5.1 · lossless", "audio: AC-3 6 ch · lossy", "audio: PCM · lossless",
+        ])
+    }
+}

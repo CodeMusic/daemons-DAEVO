@@ -1,0 +1,79 @@
+import Foundation
+
+/// THE READOUT's words. A fact the hub does not state is left out with its separator.
+public enum Readout {
+    public static func file(_ facts: Facts) -> [String] {
+        let v = facts.video
+        let picture: [String?] = [
+            spaced(codec(v.codec), v.profile),
+            "\(v.width)x\(v.height)",
+            v.fps.map { number($0, places: 3) },
+            range(v),
+            joined([v.primaries.map(colour), v.transfer.map(colour)], by: " / "),
+            facts.bitRate.map { "\(number($0 / 1_000_000, places: 1)) Mb/s avg" },   // DRAFT
+        ]
+        return [joined(picture, by: " · ") ?? ""] + facts.audio.map(track)
+    }
+
+    private static func track(_ a: Facts.Audio) -> String {
+        // a DTS profile names the kind of DTS
+        let name = a.codec == "dts" && a.profile?.hasPrefix("DTS") == true ? a.profile! : codec(a.codec)
+        // "5.1(side)" is 5.1; a bare count says nothing of the layout
+        let layout = a.layout.map { String($0.prefix { $0 != "(" }) } ?? a.channels.map { "\($0) ch" }   // DRAFT
+        let lossless = a.lossless.map { $0 ? "lossless" : "lossy" }   // DRAFT
+        return "audio: " + (joined([spaced(name, layout), lossless], by: " · ") ?? "")   // DRAFT
+    }
+
+    private static func range(_ v: Facts.Video) -> String? {
+        guard let hdr = v.hdr else { return nil }
+        let name = switch hdr {
+        case "sdr": "SDR"   // DRAFT
+        case "hdr10": "HDR10"   // DRAFT
+        case "hdr10+": "HDR10+"   // DRAFT
+        case "hlg": "HLG"   // DRAFT
+        case "dolby vision": spaced("Dolby Vision", v.dolbyVision.map { "profile \($0.profile)" })   // DRAFT
+        default: hdr
+        }
+        guard let m = v.mastering, hdr != "sdr" else { return name }
+        return "\(name) (\(number(m.maxNits, places: 4)) / \(number(m.minNits, places: 4)) nits)"   // DRAFT
+    }
+
+    private static func codec(_ raw: String) -> String {
+        switch raw {
+        case "truehd": "TrueHD"   // DRAFT
+        case "ac3": "AC-3"   // DRAFT
+        case "eac3": "E-AC-3"   // DRAFT
+        case "opus": "Opus"   // DRAFT
+        case "vorbis": "Vorbis"   // DRAFT
+        case "mpeg2video": "MPEG-2"   // DRAFT
+        default: raw.hasPrefix("pcm_") ? "PCM" : raw.uppercased()   // DRAFT
+        }
+    }
+
+    private static func colour(_ raw: String) -> String {
+        switch raw {
+        case "smpte2084": "PQ"   // DRAFT
+        case "arib-std-b67": "HLG"   // DRAFT
+        case "bt2020": "BT.2020"   // DRAFT
+        case "bt709": "BT.709"   // DRAFT
+        default: raw
+        }
+    }
+
+    /// at most `places` decimals, no trailing zeros
+    private static func number(_ n: Double, places: Int) -> String {
+        var s = String(format: "%.\(places)f", n)
+        if s.contains(".") {
+            while s.hasSuffix("0") { s.removeLast() }
+            if s.hasSuffix(".") { s.removeLast() }
+        }
+        return s
+    }
+
+    private static func spaced(_ a: String, _ b: String?) -> String { b.map { "\(a) \($0)" } ?? a }
+
+    private static func joined(_ parts: [String?], by separator: String) -> String? {
+        let stated = parts.compactMap { $0 }
+        return stated.isEmpty ? nil : stated.joined(separator: separator)
+    }
+}
