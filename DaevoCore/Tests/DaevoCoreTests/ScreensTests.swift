@@ -51,8 +51,18 @@ private func watchingSent() -> [[String]] {
         .compactMap { try? JSONDecoder().decode([String: [String]].self, from: $0.1)["members"] }
 }
 
-@MainActor private func until(_ met: () -> Bool) async {
-    while !met() { try? await Task.sleep(for: .milliseconds(1)) }
+/// after two seconds records an issue and lets everything held go, so the test ends
+@MainActor private func until(_ met: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+    let deadline = ContinuousClock.now + .seconds(2)
+    while !met() {
+        guard ContinuousClock.now < deadline else {
+            Issue.record("waited two seconds", sourceLocation: sourceLocation)
+            Stub.holds = { _ in false }
+            Stub.release()
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(1))
+    }
 }
 
 // nested so that it is serialized with the other users of Stub
@@ -154,6 +164,51 @@ extension HubTests {
             await s.toggleWatching("a")
             guard case .pairing = s.door else { Issue.record("\(s.door)"); return }
             #expect(keys.key == nil)
+        }
+
+        @Test func noHubFromWatchingIsLost() async {
+            let keys = Keys("k")
+            let s = screens(keys, Kept(address: "hub.test"), hub())
+            await s.open()
+            Stub.answer = down
+            await s.toggleWatching("a")
+            guard case .lost = s.door else { Issue.record("\(s.door)"); return }
+            #expect(keys.key == "k")
+        }
+
+        /// a reload that finds the key forgotten, while `path` is asked for and then fails as unreachable
+        private func lateFailure(of path: String, _ ask: @escaping @MainActor (Screens) async -> Void) async {
+            let keys = Keys("k")
+            let s = screens(keys, Kept(address: "hub.test"), hub(total: 3, page: 2))
+            await s.open()
+            let fine = hub(total: 3, page: 2)
+            Stub.answer = { request in
+                if request.url!.path == "/api/daevo/members" { return (403, #"{"error":"no"}"#) }
+                if request.url!.path == path { throw URLError(.cannotConnectToHost) }
+                return try fine(request)
+            }
+            Stub.holds = { $0.url?.path == "/api/daevo/members" || $0.url?.path == path }
+            let reload = Task { await s.open() }
+            await until { !Stub.held.isEmpty }
+            let late = Task { await ask(s) }
+            await until { Stub.held.count == 2 }
+            Stub.release { $0.url?.path == "/api/daevo/members" }
+            await reload.value
+            let door = s.door
+            Stub.release()
+            await late.value
+            guard case .pairing(let said) = door else { Issue.record("\(door)"); return }
+            #expect(said?.contains("outside") == true)
+            #expect(s.door == door)
+            #expect(keys.key == nil)
+        }
+
+        @Test func aLateChoiceFailureDoesNotCoverTheForgottenWords() async {
+            await lateFailure(of: "/api/daevo/watching") { await $0.toggleWatching("a") }
+        }
+
+        @Test func aLatePartFailureDoesNotCoverTheForgottenWords() async {
+            await lateFailure(of: "/api/daevo/library") { s in await s.nearEnd(of: s.videos.last!) }
         }
 
         @Test func aForgottenKeyFromTheNextPart() async throws {

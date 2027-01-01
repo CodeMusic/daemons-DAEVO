@@ -47,6 +47,20 @@ func audio(_ codec: String, profile: String? = nil, channels: Int? = nil, layout
                 == ["H264 · 1920x1080", "audio: WAVPACK stereo"])
     }
 
+    @Test(arguments: [
+        (8_700_000, "8.7 Mb/s avg"), (640_000, "640 kb/s avg"), (999_000, "999 kb/s avg"),
+        (999_499, "999 kb/s avg"), (999_999, "1.0 Mb/s avg"), (1_000_000, "1.0 Mb/s avg"),
+    ])
+    func theBitRate(rate: Double, said: String) {
+        let facts = Facts(bitRate: rate, video: .init(codec: "h264", width: 640, height: 480))
+        #expect(Readout.file(facts) == ["H264 · 640x480 · " + said])
+    }
+
+    @Test(arguments: [0, -1, 400]) func aBitRateThatSaysNothingIsLeftOut(rate: Double) {
+        let facts = Facts(bitRate: rate, video: .init(codec: "h264", width: 640, height: 480))
+        #expect(Readout.file(facts) == ["H264 · 640x480"])
+    }
+
     @Test func oneLineATrack() {
         let tracks = [
             audio("dts", profile: "DTS-HD MA", channels: 6, layout: "5.1(side)", lossless: true),

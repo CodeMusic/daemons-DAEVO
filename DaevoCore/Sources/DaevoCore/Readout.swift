@@ -10,7 +10,7 @@ public enum Readout {
             v.fps.map { number($0, places: 3) },
             range(v),
             joined([v.primaries.map(colour), v.transfer.map(colour)], by: " / "),
-            facts.bitRate.map { "\(number($0 / 1_000_000, places: 1)) Mb/s avg" },   // DRAFT
+            facts.bitRate.flatMap(bitRate),
         ]
         return [joined(picture, by: " · ") ?? ""] + facts.audio.map(track)
     }
@@ -23,6 +23,14 @@ public enum Readout {
             else if v.width >= 1260 || v.height >= 700 { "720p" }   // DRAFT
             else { nil }
         return joined([size, v.hdr == "sdr" ? nil : v.hdr.map(rangeName)], by: " · ")
+    }
+
+    private static func bitRate(_ bits: Double) -> String? {
+        let kilobits = (bits / 1000).rounded()
+        if kilobits < 1 { return nil }
+        if kilobits < 1000 { return "\(number(kilobits, places: 0)) kb/s avg" }   // DRAFT
+        let megabits = number(bits / 1_000_000, places: 1)
+        return "\(kilobits == 1000 ? "1.0" : megabits) Mb/s avg"   // DRAFT
     }
 
     private static func track(_ a: Facts.Audio) -> String {

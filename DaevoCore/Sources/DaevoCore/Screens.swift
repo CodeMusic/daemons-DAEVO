@@ -215,6 +215,8 @@ public protocol Notes: AnyObject {
         guard since == opening, !(error is CancellationError) else { return }
         if error as? HubError == .forgotten {
             keys.clear()
+            // anything still in flight must not report over these words
+            opening += 1
             dropSender()
             hub = nil
             loaded = false
