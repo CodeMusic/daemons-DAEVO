@@ -1,3 +1,5 @@
+<img src="art/logo.svg" alt="DAEVO's mark: three daemons on a sofa under a screen" width="120" align="right">
+
 # DAEVO
 
 *Said DAY-vo. DAEMONS is said DAY-mons.*
@@ -60,6 +62,9 @@ The build is signed to run locally and needs no developer team. The TV keeps its
 
 - **The app** is `Daevo/` (the screens) and `DaevoCore/` (what they are made of: the hub's client, the readout, the
   screens' state), which is tested without a simulator.
+- **The mark** is `art/logo.svg`. The app's icon and Top Shelf picture are drawn from the same shapes by
+  `python3 art/make_icon.py` (it needs Pillow), which writes `Daevo/Assets.xcassets`. In the mark the name is written
+  DaeVo; in prose it is DAEVO.
 - **The hub's server and the companion** are in [daemons-companion](https://github.com/CodeMusic/daemons-companion).
 - **The Raspberry Pi 5 console** is in [daemons-DAEMICOM](https://github.com/CodeMusic/daemons-DAEMICOM).
 - **The game, the design and every ticket** are in [DAEMONS](https://github.com/CodeMusic/DAEMONS).
