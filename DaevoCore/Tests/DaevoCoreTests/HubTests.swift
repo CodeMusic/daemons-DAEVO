@@ -90,6 +90,17 @@ private func sent() throws -> [String: Any] {
         }
     }
 
+    @Test func aCancelledRequest() async {
+        let hub = Hub(base: base, key: "k", session: Stub.session { _ in throw URLError(.cancelled) })
+        await #expect(throws: CancellationError.self) { try await hub.members() }
+        let waiting = Hub(base: base, key: "k", session: Stub.session { _ in (200, #"{"members":[],"watching":[]}"#) })
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try await waiting.members()
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
     @Test func otherFailures() async {
         let refused = Hub(base: base, key: "k", session: Stub.session { _ in (400, #"{"error":"unknown member"}"#) })
         await #expect(throws: HubError.refused("unknown member")) { try await refused.watch(["x"]) }

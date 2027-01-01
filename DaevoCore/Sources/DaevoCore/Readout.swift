@@ -15,6 +15,16 @@ public enum Readout {
         return [joined(picture, by: " · ") ?? ""] + facts.audio.map(track)
     }
 
+    /// for a tile: the size's usual name, and the range when it is more than SDR
+    public static func tag(_ facts: Facts) -> String? {
+        let v = facts.video
+        let size: String? = if v.width >= 3800 || v.height >= 2100 { "4K" }   // DRAFT
+            else if v.width >= 1900 || v.height >= 1000 { "1080p" }   // DRAFT
+            else if v.width >= 1260 || v.height >= 700 { "720p" }   // DRAFT
+            else { nil }
+        return joined([size, v.hdr == "sdr" ? nil : v.hdr.map(rangeName)], by: " · ")
+    }
+
     private static func track(_ a: Facts.Audio) -> String {
         // a DTS profile names the kind of DTS
         let name = a.codec == "dts" && a.profile?.hasPrefix("DTS") == true ? a.profile! : codec(a.codec)
@@ -26,16 +36,21 @@ public enum Readout {
 
     private static func range(_ v: Facts.Video) -> String? {
         guard let hdr = v.hdr else { return nil }
-        let name = switch hdr {
+        var name = rangeName(hdr)
+        if hdr == "dolby vision", let dv = v.dolbyVision { name += " profile \(dv.profile)" }   // DRAFT
+        guard let m = v.mastering, hdr != "sdr" else { return name }
+        return "\(name) (\(number(m.maxNits, places: 4)) / \(number(m.minNits, places: 4)) nits)"   // DRAFT
+    }
+
+    private static func rangeName(_ hdr: String) -> String {
+        switch hdr {
         case "sdr": "SDR"   // DRAFT
         case "hdr10": "HDR10"   // DRAFT
         case "hdr10+": "HDR10+"   // DRAFT
         case "hlg": "HLG"   // DRAFT
-        case "dolby vision": spaced("Dolby Vision", v.dolbyVision.map { "profile \($0.profile)" })   // DRAFT
+        case "dolby vision": "Dolby Vision"   // DRAFT
         default: hdr
         }
-        guard let m = v.mastering, hdr != "sdr" else { return name }
-        return "\(name) (\(number(m.maxNits, places: 4)) / \(number(m.minNits, places: 4)) nits)"   // DRAFT
     }
 
     private static func codec(_ raw: String) -> String {
@@ -75,5 +90,24 @@ public enum Readout {
     private static func joined(_ parts: [String?], by separator: String) -> String? {
         let stated = parts.compactMap { $0 }
         return stated.isEmpty ? nil : stated.joined(separator: separator)
+    }
+}
+
+extension Title {
+    public var heading: String {
+        switch self {
+        case .film(let name, _): name
+        case .episode(let show, _, _, _, _): show
+        }
+    }
+
+    public var detail: String? {
+        switch self {
+        case .film(_, let year): return year.map { String($0) }
+        case .episode(_, let season, let episode, let through, let name):
+            let which = through.map { "episodes \(episode) to \($0)" } ?? "episode \(episode)"   // DRAFT
+            let place = "Season \(season), \(which)"   // DRAFT
+            return name.map { "\(place) · \($0)" } ?? place
+        }
     }
 }

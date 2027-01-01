@@ -1,0 +1,254 @@
+import Foundation
+import Testing
+@testable import DaevoCore
+
+private final class Keys: KeyStore {
+    var key: String?
+    init(_ key: String? = nil) { self.key = key }
+    func get() -> String? { key }
+    func set(_ key: String) { self.key = key }
+    func clear() { key = nil }
+}
+
+private final class Kept: Notes {
+    var address: String?
+    var device: String?
+    init(address: String? = nil) { self.address = address }
+}
+
+/// a hub with `total` invented films, `page` at a time
+private func hub(total: Int = 1, page: Int = 200,
+                 shown: String = #"[{"personality":101,"name":"D1","species":1,"art":"/art/party/0.png?p=101"}]"#,
+                 party: String = #"{"lead":101,"daemons":[101]}"#) -> @Sendable (URLRequest) throws -> (Int, String) {
+    { request in
+        switch request.url!.path {
+        case "/api/pair": return (200, #"{"token":"a-key","name":"Den"}"#)
+        case "/api/daevo/party": return (200, #"{"party":\#(party),"most":6,"shown":\#(shown)}"#)
+        case "/api/daevo/members": return (200, #"{"members":[{"id":"a","name":"Ada"},{"id":"b","name":"Bea"}],"watching":["b"],"me":null}"#)
+        case "/api/daevo/watching": return (200, #"{"watching":[]}"#)
+        default:
+            let from = Int(request.url!.query!.dropFirst("from=".count))!
+            let videos = (from..<min(from + page, total)).map { i in
+                videoJSON(title: #"{"kind":"film","name":"Lanterns \#(i)","year":null}"#, facts: bareFacts)
+                    .replacingOccurrences(of: "0123456789abcdef", with: "v\(i)")
+            }
+            return (200, #"{"videos":[\#(videos.joined(separator: ","))],"total":\#(total),"from":\#(from)}"#)
+        }
+    }
+}
+
+private let down: @Sendable (URLRequest) throws -> (Int, String) = { _ in throw URLError(.cannotConnectToHost) }
+private let forgotten: @Sendable (URLRequest) throws -> (Int, String) = { _ in (403, #"{"error":"no"}"#) }
+
+private func asked(_ path: String) -> [URLRequest] { Stub.asked.filter { $0.url?.path == path } }
+
+// nested so that it is serialized with the other users of Stub
+extension HubTests {
+    @MainActor @Suite struct ScreensTests {
+        private func screens(_ keys: Keys, _ kept: Kept = Kept(address: "hub.test"),
+                             _ answer: @escaping @Sendable (URLRequest) throws -> (Int, String)) -> Screens {
+            Screens(keys: keys, notes: kept, session: Stub.session(answer))
+        }
+
+        @Test func withNoKeyTheDoorIsPairing() async {
+            let s = screens(Keys(), Kept(), hub())
+            #expect(s.door == .pairing(said: nil))
+            await s.open()
+            #expect(s.door == .pairing(said: nil))
+            #expect(Stub.asked.isEmpty)
+        }
+
+        @Test func aRightCodeKeepsTheKeyAndOpensHome() async {
+            let keys = Keys(), kept = Kept()
+            let s = screens(keys, kept, hub())
+            await s.pair(address: "hub.test", code: " 123456 ")
+            #expect(keys.key == "a-key")
+            #expect(kept.address == "hub.test")
+            #expect(s.door == .home)
+            #expect(s.loaded && !s.loading)
+            #expect(s.people.map(\.name) == ["Ada", "Bea"])
+            #expect(s.watching == ["b"])
+            #expect(s.videos.count == 1 && s.total == 1)
+            #expect(asked("/api/pair").first?.url?.absoluteString == "http://hub.test:4730/api/pair")
+            #expect(asked("/api/daevo/party").first?.value(forHTTPHeaderField: "Authorization") == "Bearer a-key")
+        }
+
+        @Test func theDeviceIdIsMadeOnceAndIsOneTheHubTakes() async throws {
+            let kept = Kept()
+            let s = screens(Keys(), kept, { _ in (403, #"{"error":"that code is not right"}"#) })
+            await s.pair(address: "hub.test", code: "1")
+            let first = try #require(kept.device)
+            #expect(first.wholeMatch(of: /[a-z0-9][a-z0-9-]{2,47}/) != nil)
+            await s.pair(address: "hub.test", code: "2")
+            #expect(kept.device == first)
+        }
+
+        @Test func aWrongCodeSaysTheHubsWordsAndKeepsTheAddress() async {
+            let keys = Keys(), kept = Kept()
+            let s = screens(keys, kept, { _ in (403, #"{"error":"that code is not right"}"#) })
+            await s.pair(address: "hub.test:4731", code: "000000")
+            #expect(s.door == .pairing(said: "that code is not right"))
+            #expect(kept.address == "hub.test:4731")
+            #expect(s.address == "hub.test:4731")
+            #expect(keys.key == nil && !s.loading)
+        }
+
+        @Test func pairingWithNoHubStaysOnPairingWithWords() async {
+            let s = screens(Keys(), Kept(), down)
+            await s.pair(address: "hub.test", code: "123456")
+            guard case .pairing(let said) = s.door else { Issue.record("\(s.door)"); return }
+            #expect(said != nil)
+        }
+
+        @Test func anAddressThatIsNotOneAsksNothing() async {
+            let s = screens(Keys(), Kept(), hub())
+            await s.pair(address: "  ", code: "123456")
+            guard case .pairing(let said) = s.door else { Issue.record("\(s.door)"); return }
+            #expect(said != nil)
+            #expect(Stub.asked.isEmpty)
+        }
+
+        @Test(arguments: [
+            ("daemons-hub.local", "http://daemons-hub.local:4730"),
+            (" 192.0.2.9 ", "http://192.0.2.9:4730"),
+            ("daemons-hub.local:8080", "http://daemons-hub.local:8080"),
+            ("http://daemons-hub.local:4730/", "http://daemons-hub.local:4730"),
+            ("Http://daemons-hub.local", "http://daemons-hub.local:4730"),
+        ])
+        func anAddressAsTyped(typed: String, url: String) {
+            #expect(Screens.hubURL(typed)?.absoluteString == url)
+        }
+
+        @Test(arguments: ["", "   ", "two words", "ftp://daemons-hub.local", "http://"])
+        func notAnAddress(typed: String) { #expect(Screens.hubURL(typed) == nil) }
+
+        @Test func aForgottenKeyOnOpenReturnsToPairing() async {
+            let keys = Keys("old")
+            let s = screens(keys, Kept(address: "hub.test"), forgotten)
+            #expect(s.door == .home && !s.loaded)
+            await s.open()
+            guard case .pairing(let said) = s.door else { Issue.record("\(s.door)"); return }
+            #expect(said?.contains("outside") == true)
+            #expect(keys.key == nil && !s.loaded)
+            #expect(s.address == "hub.test")
+        }
+
+        @Test func aForgottenKeyFromWatching() async {
+            let keys = Keys("k")
+            let s = screens(keys, Kept(address: "hub.test"), hub())
+            await s.open()
+            Stub.answer = forgotten
+            await s.toggleWatching("a")
+            guard case .pairing = s.door else { Issue.record("\(s.door)"); return }
+            #expect(keys.key == nil)
+        }
+
+        @Test func aForgottenKeyFromTheNextPart() async throws {
+            let keys = Keys("k")
+            let s = screens(keys, Kept(address: "hub.test"), hub(total: 3, page: 2))
+            await s.open()
+            Stub.answer = forgotten
+            await s.nearEnd(of: try #require(s.videos.last))
+            guard case .pairing = s.door else { Issue.record("\(s.door)"); return }
+            #expect(keys.key == nil)
+        }
+
+        @Test func noHubIsLostAndOpenTriesAgain() async {
+            let keys = Keys("k")
+            let s = screens(keys, Kept(address: "hub.test"), down)
+            await s.open()
+            guard case .lost = s.door else { Issue.record("\(s.door)"); return }
+            #expect(keys.key == "k" && !s.loading)
+            Stub.answer = hub()
+            await s.open()
+            #expect(s.door == .home && s.loaded)
+        }
+
+        @Test func aBrokenHubIsLostInWords() async {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), { _ in (500, "") })
+            await s.open()
+            guard case .lost(let words) = s.door else { Issue.record("\(s.door)"); return }
+            #expect(words.contains("500"))
+        }
+
+        @Test func pairingAgainFromLost() async {
+            let keys = Keys("k")
+            let s = screens(keys, Kept(address: "hub.test"), down)
+            await s.open()
+            s.pairAgain()
+            #expect(s.door == .pairing(said: nil))
+            #expect(keys.key == "k")
+        }
+
+        @Test func pairingAgainIsNotUndoneByALateAnswer() async {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub())
+            let opening = Task { await s.open() }
+            while !s.loading { await Task.yield() }
+            s.pairAgain()
+            await opening.value
+            #expect(s.door == .pairing(said: nil))
+        }
+
+        @Test func aCancelledRequestChangesNothing() async {
+            let keys = Keys("k")
+            let s = screens(keys, Kept(address: "hub.test"), { _ in throw URLError(.cancelled) })
+            await s.open()
+            #expect(s.door == .home && !s.loaded && !s.loading)
+            #expect(keys.key == "k")
+        }
+
+        @Test func togglingWhoIsWatching() async throws {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub())
+            await s.open()
+            await s.toggleWatching("a")
+            #expect(s.watching == ["b", "a"])
+            await s.toggleWatching("b")
+            #expect(s.watching == ["a"])
+            #expect(asked("/api/daevo/watching").count == 2)
+        }
+
+        @Test func nearTheEndTheNextPartIsAskedForOnce() async throws {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub(total: 201))
+            await s.open()
+            #expect(s.videos.count == 200)
+            let last = try #require(s.videos.last)
+            async let one: Void = s.nearEnd(of: last)
+            async let two: Void = s.nearEnd(of: last)
+            _ = await (one, two)
+            await s.nearEnd(of: last)
+            #expect(s.videos.count == 201 && s.total == 201)
+            #expect(asked("/api/daevo/library").map { $0.url?.query } == ["from=0", "from=200"])
+        }
+
+        @Test func farFromTheEndNothingIsAsked() async throws {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub(total: 201))
+            await s.open()
+            await s.nearEnd(of: try #require(s.videos.first))
+            #expect(asked("/api/daevo/library").count == 1)
+        }
+
+        @Test func theWholeLibraryAsksForNoMore() async throws {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub(total: 3))
+            await s.open()
+            await s.nearEnd(of: try #require(s.videos.last))
+            #expect(asked("/api/daevo/library").count == 1)
+        }
+
+        @Test func aDaemonTheHubCannotNameKeepsItsPlaceAndTheLeadIsFirst() async {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub(
+                shown: #"[{"personality":101,"name":null,"species":null,"art":null},{"personality":102,"name":"D2","species":2,"art":"/art/party/1.png?p=102"}]"#,
+                party: #"{"lead":102,"daemons":[101,102]}"#))
+            await s.open()
+            #expect(s.shown.map(\.personality) == [102, 101])
+            #expect(s.shown.map(\.name) == ["D2", nil])
+            #expect(s.artURL(s.shown[0])?.absoluteString == "http://hub.test:4730/art/party/1.png?p=102")
+            #expect(s.artURL(s.shown[1]) == nil)
+        }
+
+        @Test func anOlderHubStillSeatsTheParty() async {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub(shown: "[]", party: #"{"lead":null,"daemons":[101,102]}"#))
+            await s.open()
+            #expect(s.shown.map(\.personality) == [101, 102])
+        }
+    }
+}

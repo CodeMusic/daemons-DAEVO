@@ -70,6 +70,14 @@ func videoJSON(title: String, facts: String) -> String {
         #expect(f.audio.isEmpty && f.subs.isEmpty)
     }
 
+    @Test func aTrackThatDoesNotSayIfItIsFirstOrForced() throws {
+        let f: Facts = try decoded(bareFacts.replacingOccurrences(of: #""audio":[],"subs":[]"#,
+            with: #""audio":[{"codec":"aac","first":null}],"subs":[{"codec":"subrip"}]"#))
+        #expect(f.audio.map(\.first) == [nil])
+        #expect(f.subs.map(\.forced) == [nil])
+        #expect(f.subs.map(\.first) == [nil])
+    }
+
     @Test func aPartyDaemonTheHubCannotName() throws {
         let s: Shown = try decoded(#"{"personality":101,"name":null,"species":null,"art":null}"#)
         #expect(s == Shown(personality: 101, name: nil, species: nil, art: nil))

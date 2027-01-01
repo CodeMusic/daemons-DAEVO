@@ -1,0 +1,64 @@
+import DaevoCore
+import SwiftUI
+
+/// Films, then shows, in the hub's order.
+struct LibraryView: View {
+    let screens: Screens
+    private let columns = [GridItem(.adaptive(minimum: 380), spacing: 48)]
+
+    var body: some View {
+        if screens.videos.isEmpty {
+            VStack(spacing: 40) {
+                Text("The library is empty. Offer a folder of videos from a Mac.")   // DRAFT
+                    .font(.title3)
+                Button("Look again") { Task { await screens.open() } }   // DRAFT
+            }
+        } else {
+            ScrollView {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 48) {
+                    section("Films", screens.videos.filter { !$0.isEpisode })   // DRAFT
+                    section("Shows", screens.videos.filter(\.isEpisode))   // DRAFT
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func section(_ name: String, _ videos: [Video]) -> some View {
+        if !videos.isEmpty {
+            Section {
+                ForEach(videos) { video in
+                    tile(video)
+                }
+            } header: {
+                Text(name).font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func tile(_ video: Video) -> some View {
+        NavigationLink {
+            FilmView(video: video)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(video.title.heading).font(.headline).lineLimit(2)
+                if let detail = video.title.detail {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if let tag = Readout.tag(video.facts) {
+                    Text(tag).font(.caption)
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, minHeight: 220, maxHeight: 220, alignment: .topLeading)
+        }
+        .buttonStyle(.card)
+        .onAppear { Task { await screens.nearEnd(of: video) } }
+    }
+}
+
+private extension Video {
+    var isEpisode: Bool {
+        if case .episode = title { true } else { false }
+    }
+}

@@ -58,3 +58,27 @@ func audio(_ codec: String, profile: String? = nil, channels: Int? = nil, layout
         ])
     }
 }
+
+@Suite struct TileWordsTests {
+    private func facts(_ width: Int, _ height: Int, hdr: String? = nil) -> Facts {
+        Facts(video: .init(codec: "hevc", width: width, height: height, hdr: hdr))
+    }
+
+    @Test func theShortTag() {
+        #expect(Readout.tag(facts(3840, 1600, hdr: "dolby vision")) == "4K · Dolby Vision")
+        #expect(Readout.tag(facts(1920, 800, hdr: "hdr10")) == "1080p · HDR10")
+        #expect(Readout.tag(facts(1280, 720, hdr: "sdr")) == "720p")
+        #expect(Readout.tag(facts(720, 480)) == nil)
+    }
+
+    @Test func aTitlesWords() {
+        #expect(Title.film(name: "Lanterns", year: 1999).heading == "Lanterns")
+        #expect(Title.film(name: "Lanterns", year: 1999).detail == "1999")
+        #expect(Title.film(name: "Lanterns", year: nil).detail == nil)
+        let one = Title.episode(show: "Harbour Lights", season: 1, episode: 2, through: nil, name: nil)
+        #expect(one.heading == "Harbour Lights")
+        #expect(one.detail == "Season 1, episode 2")
+        let two = Title.episode(show: "Harbour Lights", season: 1, episode: 1, through: 2, name: "The Ferry")
+        #expect(two.detail == "Season 1, episodes 1 to 2 · The Ferry")
+    }
+}

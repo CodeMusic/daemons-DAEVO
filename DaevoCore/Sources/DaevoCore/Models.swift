@@ -99,10 +99,10 @@ public struct Facts: Decodable, Equatable, Sendable {
         public let language: String?
         public let title: String?
         public let lossless: Bool?
-        public let first: Bool
+        public let first: Bool?
 
         public init(codec: String, profile: String? = nil, channels: Int? = nil, layout: String? = nil,
-                    language: String? = nil, title: String? = nil, lossless: Bool? = nil, first: Bool) {
+                    language: String? = nil, title: String? = nil, lossless: Bool? = nil, first: Bool? = nil) {
             (self.codec, self.profile, self.channels, self.layout) = (codec, profile, channels, layout)
             (self.language, self.title, self.lossless, self.first) = (language, title, lossless, first)
         }
@@ -113,10 +113,10 @@ public struct Facts: Decodable, Equatable, Sendable {
         public let language: String?
         public let title: String?
         public let text: Bool?
-        public let forced: Bool
-        public let first: Bool
+        public let forced: Bool?
+        public let first: Bool?
 
-        public init(codec: String, language: String? = nil, title: String? = nil, text: Bool? = nil, forced: Bool, first: Bool) {
+        public init(codec: String, language: String? = nil, title: String? = nil, text: Bool? = nil, forced: Bool? = nil, first: Bool? = nil) {
             (self.codec, self.language, self.title) = (codec, language, title)
             (self.text, self.forced, self.first) = (text, forced, first)
         }
