@@ -5,8 +5,8 @@
 DAEVO is the TV experience of [DAEMONS](https://github.com/CodeMusic/DAEMONS): an Apple TV app where your daemons watch
 with you.
 
-**Where it stands (31 December 2026): the start.** Nothing is built yet. The design comes first, and every word here is a
-draft that tells the idea ahead of what exists.
+**Where it stands (1 January 2027): the first slice.** The app pairs with a hub, shows the daemons on the sofa and who is
+watching, lists the library and gives a film's FILE readout. It plays nothing yet. Every word on screen is a draft.
 
 ## What it is to be
 
@@ -30,8 +30,36 @@ Each repository is named for the experience that is at home there, and each can 
 What the two share is kept in one place: the hub holds your library, the index, your ratings and the suggestions, so they
 follow you from one TV to the other.
 
+## Running it in the simulator
+
+You need a Mac with Xcode and a tvOS simulator, and a hub to talk to: the server in
+[daemons-companion](https://github.com/CodeMusic/daemons-companion), running on the same Mac.
+
+```sh
+swift test --package-path DaevoCore
+xcodebuild -project Daevo.xcodeproj -scheme Daevo \
+  -destination 'platform=tvOS Simulator,name=Apple TV 4K (4th generation)' \
+  -derivedDataPath build/dd build
+xcrun simctl install booted build/dd/Build/Products/Debug-appletvsimulator/Daevo.app
+xcrun simctl launch booted ca.codemusic.daevo
+```
+
+Then, in the app:
+
+1. Show a pairing code on the hub's own screen. The hub gives a code only to the machine it runs on.
+2. Type the hub's address (for a hub on the same Mac, `127.0.0.1` and its port) and the six figures, then **Pair this TV**.
+3. The sofa opens with nobody on it and nobody named. The companion app has no screen for this yet. Today a daemon is
+   brought to a TV, and people are named, through the hub's routes described in `docs/DAEVO.md` in
+   [daemons-companion](https://github.com/CodeMusic/daemons-companion).
+
+The build is signed to run locally and needs no developer team. The TV keeps its key in the Keychain, so it pairs once.
+
+**What is not here yet:** playing a film, the LIVE half of the readout, ratings, and the DAEMICOM's door.
+
 ## Where the rest is
 
+- **The app** is `Daevo/` (the screens) and `DaevoCore/` (what they are made of: the hub's client, the readout, the
+  screens' state), which is tested without a simulator.
 - **The hub's server and the companion** are in [daemons-companion](https://github.com/CodeMusic/daemons-companion).
 - **The Raspberry Pi 5 console** is in [daemons-DAEMICOM](https://github.com/CodeMusic/daemons-DAEMICOM).
 - **The game, the design and every ticket** are in [DAEMONS](https://github.com/CodeMusic/DAEMONS).

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<!-- the hub is at home, over plain http -->
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+<!-- DRAFT -->
+<key>NSLocalNetworkUsageDescription</key><string>DAEVO talks to your household's hub on your home network.</string>
+</dict></plist>
