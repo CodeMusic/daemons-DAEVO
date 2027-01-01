@@ -31,7 +31,10 @@ func audio(_ codec: String, profile: String? = nil, channels: Int? = nil, layout
     }
 
     @Test func theHdrKindsAndCurves() {
-        #expect(Readout.file(Facts(video: video(transfer: "arib-std-b67", hdr: "hlg"))) == ["H264 · 1920x1080 · HLG · HLG"])
+        #expect(Readout.file(Facts(video: video(transfer: "arib-std-b67", hdr: "hlg"))) == ["H264 · 1920x1080 · HLG"])
+        #expect(Readout.file(Facts(video: video(primaries: "bt2020", transfer: "arib-std-b67", hdr: "hlg"))) == ["H264 · 1920x1080 · HLG · BT.2020"])
+        let dv = video(primaries: "bt2020", transfer: "arib-std-b67", hdr: "dolby vision", dolbyVision: .init(profile: 8, level: 6, compatibility: 4))
+        #expect(Readout.file(Facts(video: dv)) == ["H264 · 1920x1080 · Dolby Vision profile 8 · BT.2020 / HLG"])
         #expect(Readout.file(Facts(video: video(hdr: "hdr10+"))) == ["H264 · 1920x1080 · HDR10+"])
         #expect(Readout.file(Facts(video: video(primaries: "bt709", transfer: "bt709", hdr: "sdr"))) == ["H264 · 1920x1080 · SDR · BT.709 / BT.709"])
         #expect(Readout.file(Facts(video: video(primaries: "smpte432"))) == ["H264 · 1920x1080 · smpte432"])
@@ -49,7 +52,8 @@ func audio(_ codec: String, profile: String? = nil, channels: Int? = nil, layout
 
     @Test(arguments: [
         (8_700_000, "8.7 Mb/s avg"), (640_000, "640 kb/s avg"), (999_000, "999 kb/s avg"),
-        (999_499, "999 kb/s avg"), (999_999, "1.0 Mb/s avg"), (1_000_000, "1.0 Mb/s avg"),
+        (999_499, "999 kb/s avg"), (999_500, "1.0 Mb/s avg"), (999_999, "1.0 Mb/s avg"), (1_000_000, "1.0 Mb/s avg"),
+        (2_000_000, "2.0 Mb/s avg"), (15_700_000, "15.7 Mb/s avg"),
     ])
     func theBitRate(rate: Double, said: String) {
         let facts = Facts(bitRate: rate, video: .init(codec: "h264", width: 640, height: 480))

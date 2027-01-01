@@ -48,7 +48,9 @@ Then, in the app:
 
 1. Show a pairing code on the hub's own screen. The hub gives a code only to the machine it runs on.
 2. Type the hub's address (for a hub on the same Mac, `127.0.0.1` and its port) and the six figures, then **Pair this TV**.
-3. The sofa opens. Daemons are brought to the TV from the companion, so a newly paired TV has none yet.
+3. The sofa opens with nobody on it and nobody named. The companion app has no screen for this yet. Today a daemon is
+   brought to a TV, and people are named, through the hub's routes described in `docs/DAEVO.md` in
+   [daemons-companion](https://github.com/CodeMusic/daemons-companion).
 
 The build is signed to run locally and needs no developer team. The TV keeps its key in the Keychain, so it pairs once.
 

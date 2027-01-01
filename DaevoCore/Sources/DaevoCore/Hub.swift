@@ -46,10 +46,11 @@ public struct Hub: Sendable {
         let _: Answer = try await ask("/api/daevo/watching", body: ["members": ids])
     }
 
-    public func library(from: Int) async throws -> (videos: [Video], total: Int) {
-        struct Answer: Decodable { let videos: [Video]; let total: Int }
+    /// `sent`: how many the hub sent, including any that could not be read.
+    public func library(from: Int) async throws -> (videos: [Video], total: Int, sent: Int) {
+        struct Answer: Decodable { let videos: [Lossy<Video>]; let total: Int }
         let a: Answer = try await ask("/api/daevo/library?from=\(from)")
-        return (a.videos, a.total)
+        return (a.videos.compactMap(\.value), a.total, a.videos.count)
     }
 
     public func artURL(_ path: String) -> URL { url(path) }

@@ -46,8 +46,12 @@ public protocol Notes: AnyObject {
     private var hub: Hub?
     /// answers to requests made before the latest opening are dropped
     private var opening = 0
+    /// where the next part of the library begins, counted in what the hub sends
+    private var next = 0
     /// where the part of the library already asked for begins
     private var askedFrom: Int?
+    /// how many times the list of videos has been replaced
+    private var shelf = 0
     private var underway: Int?
     private var begun = 0
     /// how many times who is watching has been chosen here
@@ -163,20 +167,32 @@ public protocol Notes: AnyObject {
     }
 
     public func nearEnd(of video: Video) async {
-        let from = videos.count
+        let from = next
         guard let hub, from < total, askedFrom != from,
-              let place = videos.firstIndex(where: { $0.id == video.id }), place >= from - Self.near else { return }
+              let place = videos.firstIndex(where: { $0.id == video.id }), place >= videos.count - Self.near else { return }
         askedFrom = from
-        let now = opening
+        let now = opening, asked = shelf
         do {
-            let next = try await hub.library(from: from)
-            guard now == opening, videos.count == from else { return }
-            let held = Set(videos.map(\.id))
-            videos += next.videos.filter { !held.contains($0.id) }
-            total = next.videos.isEmpty ? videos.count : next.total
+            let more = try await part(of: hub, from: from, beyond: Set(videos.map(\.id)))
+            guard now == opening, asked == shelf else { return }
+            videos += more.videos
+            (total, next) = (more.total, more.next)
         } catch {
             if now == opening { askedFrom = nil }
             failed(error, since: now)
+        }
+    }
+
+    /// Asks from `from` until a part holds a video not yet held, or there are no more.
+    private func part(of hub: Hub, from: Int, beyond held: Set<String>) async throws -> (videos: [Video], total: Int, next: Int) {
+        var from = from
+        while true {
+            let page = try await hub.library(from: from)
+            let new = page.videos.filter { !held.contains($0.id) }
+            // an empty part is the end, whatever total says
+            let next = page.sent == 0 ? page.total : from + page.sent
+            if !new.isEmpty || next >= page.total { return (new, page.total, next) }
+            from = next
         }
     }
 
@@ -194,7 +210,7 @@ public protocol Notes: AnyObject {
             // a choice made here is newer than what the hub answers while it is being made or sent
             let settled = sending == nil, before = choices
             let (people, watching) = try await hub.members()
-            let library = try await hub.library(from: 0)
+            let library = try await part(of: hub, from: 0, beyond: [])
             guard now == opening else { return }
             self.party = party
             let seats = party.daemons.filter { $0 == party.lead } + party.daemons.filter { $0 != party.lead }
@@ -203,7 +219,8 @@ public protocol Notes: AnyObject {
             }
             self.people = people
             if settled && choices == before { self.watching = watching }
-            (videos, total, askedFrom) = (library.videos, library.total, nil)
+            (videos, total, next, askedFrom) = (library.videos, library.total, library.next, nil)
+            shelf += 1
             loaded = true
             door = .home
         } catch {

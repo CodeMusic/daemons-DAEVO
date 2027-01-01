@@ -5,21 +5,28 @@ import Testing
 /// answers each request from `answer`, and keeps what was asked
 final class Stub: URLProtocol {
     nonisolated(unsafe) static var answer: @Sendable (URLRequest) throws -> (Int, String) = { _ in (200, "{}") }
-    nonisolated(unsafe) static var asked: [URLRequest] = []
-    nonisolated(unsafe) static var bodies: [Data] = []
     /// answers to these wait, already made, until released
     nonisolated(unsafe) static var holds: @Sendable (URLRequest) -> Bool = { _ in false }
-    nonisolated(unsafe) static var held: [(URLRequest, DispatchSemaphore)] = []
+
+    // written on the loading thread, read by the tests
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var log: [(request: URLRequest, body: Data)] = []
+    nonisolated(unsafe) private static var waiting: [(URLRequest, DispatchSemaphore)] = []
+
+    static var asked: [URLRequest] { lock.withLock { log.map(\.request) } }
+    static var bodies: [Data] { lock.withLock { log.map(\.body) } }
+    static var held: [URLRequest] { lock.withLock { waiting.map(\.0) } }
 
     static func release(_ which: (URLRequest) -> Bool = { _ in true }) {
-        for (request, gate) in held where which(request) { gate.signal() }
-        held.removeAll { which($0.0) }
+        lock.withLock {
+            for (request, gate) in waiting where which(request) { gate.signal() }
+            waiting.removeAll { which($0.0) }
+        }
     }
 
     static func session(_ answer: @escaping @Sendable (URLRequest) throws -> (Int, String)) -> URLSession {
         self.answer = answer
-        asked = []
-        bodies = []
+        lock.withLock { log = [] }
         release()
         holds = { _ in false }
         let config = URLSessionConfiguration.ephemeral
@@ -32,7 +39,6 @@ final class Stub: URLProtocol {
     override func stopLoading() {}
 
     override func startLoading() {
-        Stub.asked.append(request)
         var body = Data()
         if let stream = request.httpBodyStream {
             stream.open()
@@ -44,11 +50,11 @@ final class Stub: URLProtocol {
             }
             stream.close()
         }
-        Stub.bodies.append(body)
+        Stub.lock.withLock { Stub.log.append((request, body)) }
         let answer = Result { try Stub.answer(request) }
         guard Stub.holds(request) else { return deliver(answer) }
         let gate = DispatchSemaphore(value: 0)
-        Stub.held.append((request, gate))
+        Stub.lock.withLock { Stub.waiting.append((request, gate)) }
         nonisolated(unsafe) let me = self
         DispatchQueue.global().async {
             gate.wait()

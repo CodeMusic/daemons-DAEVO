@@ -21,7 +21,7 @@ private final class Kept: Notes {
 }
 
 /// a hub with `total` invented films, `page` at a time
-private func hub(total: Int = 1, page: Int = 200,
+private func hub(total: Int = 1, page: Int = 200, bad: Set<Int> = [],
                  shown: String = #"[{"personality":101,"name":"D1","species":1,"art":"/art/party/0.png?p=101"}]"#,
                  party: String = #"{"lead":101,"daemons":[101]}"#) -> @Sendable (URLRequest) throws -> (Int, String) {
     { request in
@@ -32,8 +32,8 @@ private func hub(total: Int = 1, page: Int = 200,
         case "/api/daevo/watching": return (200, #"{"watching":[]}"#)
         default:
             let from = Int(request.url!.query!.dropFirst("from=".count))!
-            let videos = (from..<min(from + page, total)).map { i in
-                videoJSON(title: #"{"kind":"film","name":"Lanterns \#(i)","year":null}"#, facts: bareFacts)
+            let videos = (from..<max(from, min(from + page, total))).map { i in
+                bad.contains(i) ? #"{"id":"v\#(i)"}"# : videoJSON(title: #"{"kind":"film","name":"Lanterns \#(i)","year":null}"#, facts: bareFacts)
                     .replacingOccurrences(of: "0123456789abcdef", with: "v\(i)")
             }
             return (200, #"{"videos":[\#(videos.joined(separator: ","))],"total":\#(total),"from":\#(from)}"#)
@@ -250,10 +250,13 @@ extension HubTests {
 
         @Test func pairingAgainIsNotUndoneByALateAnswer() async {
             let s = screens(Keys("k"), Kept(address: "hub.test"), hub())
+            Stub.holds = { $0.url?.path == "/api/daevo/party" }
             let opening = Task { await s.open() }
-            while !s.loading { await Task.yield() }
+            await until { s.loading && !Stub.held.isEmpty }
             s.pairAgain()
             #expect(!s.loading)
+            Stub.holds = { _ in false }
+            Stub.release()
             await opening.value
             #expect(s.door == .pairing(said: nil))
         }
@@ -386,6 +389,55 @@ extension HubTests {
             await s.open()
             await s.nearEnd(of: try #require(s.videos.last))
             #expect(asked("/api/daevo/library").count == 1)
+        }
+
+        private var froms: [String?] { asked("/api/daevo/library").map { $0.url?.query } }
+
+        @Test func aVideoThatCannotBeReadIsPassedOver() async {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub(total: 3, bad: [1]))
+            await s.open()
+            #expect(s.door == .home && s.loaded)
+            #expect(s.videos.map(\.id) == ["v0", "v2"])
+        }
+
+        @Test func theNextPartBeginsAfterAllTheHubSentNotAllThatWasRead() async throws {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub(total: 201, bad: [5]))
+            await s.open()
+            #expect(s.videos.count == 199)
+            await s.nearEnd(of: try #require(s.videos.last))
+            await s.nearEnd(of: try #require(s.videos.last))
+            #expect(froms == ["from=0", "from=200"])
+            #expect(s.videos.count == 200)
+        }
+
+        @Test func aPartWithNothingReadableIsStepedOver() async throws {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub(total: 6, page: 2, bad: [2, 3]))
+            await s.open()
+            await s.nearEnd(of: try #require(s.videos.last))
+            #expect(froms == ["from=0", "from=2", "from=4"])
+            #expect(s.videos.map(\.id) == ["v0", "v1", "v4", "v5"])
+        }
+
+        @Test func aLibraryWithNothingReadableEndsAndStillOpens() async {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub(total: 4, page: 2, bad: [0, 1, 2, 3]))
+            await s.open()
+            #expect(s.door == .home && s.videos.isEmpty)
+            #expect(froms == ["from=0", "from=2"])
+        }
+
+        @Test func anEmptyPartEndsTheAsking() async throws {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub(total: 2, page: 2))
+            await s.open()
+            // the hub says there are more than it will hand out
+            let short = hub(total: 2, page: 2)
+            Stub.answer = { request in
+                let (status, text) = try short(request)
+                return (status, text.replacingOccurrences(of: #""total":2"#, with: #""total":9"#))
+            }
+            await s.open()
+            await s.nearEnd(of: try #require(s.videos.last))
+            await s.nearEnd(of: try #require(s.videos.last))
+            #expect(froms == ["from=0", "from=0", "from=2"])
         }
 
         @Test func aDaemonTheHubCannotNameKeepsItsPlaceAndTheLeadIsFirst() async {

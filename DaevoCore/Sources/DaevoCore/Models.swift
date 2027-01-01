@@ -1,3 +1,15 @@
+/// A value that may fail to decode without failing the list it is in.
+struct Lossy<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: Decoder) { value = try? Value(from: decoder) }
+}
+
+private extension KeyedDecodingContainer {
+    /// nil when missing or of the wrong kind
+    func lenient<Value: Decodable>(_ key: Key) -> Value? { try? decode(Value.self, forKey: key) }
+}
+
 /// A video as the hub's library lists it.
 public struct Video: Decodable, Identifiable, Equatable, Sendable {
     public let id: String
@@ -65,6 +77,26 @@ public struct Facts: Decodable, Equatable, Sendable {
             (self.primaries, self.transfer, self.matrix) = (primaries, transfer, matrix)
             (self.hdr, self.dolbyVision, self.mastering, self.light) = (hdr, dolbyVision, mastering, light)
         }
+
+        private enum Key: String, CodingKey {
+            case codec, profile, width, height, fps, bitDepth, chroma, primaries, transfer, matrix, hdr, dolbyVision, mastering, light
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Key.self)
+            // the hub promises a positive number, not a whole one
+            func pixels(_ key: Key) throws -> Int {
+                guard let n = Int(exactly: try c.decode(Double.self, forKey: key).rounded()) else {
+                    throw DecodingError.dataCorruptedError(forKey: key, in: c, debugDescription: "not a size")
+                }
+                return n
+            }
+            self.init(codec: try c.decode(String.self, forKey: .codec), profile: c.lenient(.profile),
+                      width: try pixels(.width), height: try pixels(.height), fps: c.lenient(.fps),
+                      bitDepth: c.lenient(.bitDepth), chroma: c.lenient(.chroma), primaries: c.lenient(.primaries),
+                      transfer: c.lenient(.transfer), matrix: c.lenient(.matrix), hdr: c.lenient(.hdr),
+                      dolbyVision: c.lenient(.dolbyVision), mastering: c.lenient(.mastering), light: c.lenient(.light))
+        }
     }
 
     public struct DolbyVision: Decodable, Equatable, Sendable {
@@ -106,6 +138,15 @@ public struct Facts: Decodable, Equatable, Sendable {
             (self.codec, self.profile, self.channels, self.layout) = (codec, profile, channels, layout)
             (self.language, self.title, self.lossless, self.first) = (language, title, lossless, first)
         }
+
+        private enum Key: String, CodingKey { case codec, profile, channels, layout, language, title, lossless, first }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Key.self)
+            self.init(codec: try c.decode(String.self, forKey: .codec), profile: c.lenient(.profile),
+                      channels: c.lenient(.channels), layout: c.lenient(.layout), language: c.lenient(.language),
+                      title: c.lenient(.title), lossless: c.lenient(.lossless), first: c.lenient(.first))
+        }
     }
 
     public struct Sub: Decodable, Equatable, Sendable {
@@ -120,6 +161,14 @@ public struct Facts: Decodable, Equatable, Sendable {
             (self.codec, self.language, self.title) = (codec, language, title)
             (self.text, self.forced, self.first) = (text, forced, first)
         }
+
+        private enum Key: String, CodingKey { case codec, language, title, text, forced, first }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Key.self)
+            self.init(codec: try c.decode(String.self, forKey: .codec), language: c.lenient(.language),
+                      title: c.lenient(.title), text: c.lenient(.text), forced: c.lenient(.forced), first: c.lenient(.first))
+        }
     }
 
     public let container: String?
@@ -133,6 +182,18 @@ public struct Facts: Decodable, Equatable, Sendable {
                 video: Video, audio: [Audio] = [], subs: [Sub] = []) {
         (self.container, self.seconds, self.bitRate) = (container, seconds, bitRate)
         (self.video, self.audio, self.subs) = (video, audio, subs)
+    }
+
+    private enum Key: String, CodingKey { case container, seconds, bitRate, video, audio, subs }
+
+    /// a track that cannot be read is dropped
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        let audio: [Lossy<Audio>]? = c.lenient(.audio)
+        let subs: [Lossy<Sub>]? = c.lenient(.subs)
+        self.init(container: c.lenient(.container), seconds: c.lenient(.seconds), bitRate: c.lenient(.bitRate),
+                  video: try c.decode(Video.self, forKey: .video),
+                  audio: (audio ?? []).compactMap(\.value), subs: (subs ?? []).compactMap(\.value))
     }
 }
 

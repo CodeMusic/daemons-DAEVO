@@ -78,6 +78,30 @@ func videoJSON(title: String, facts: String) -> String {
         #expect(f.subs.map(\.first) == [nil])
     }
 
+    @Test func sizesThatAreNotWholeNumbers() throws {
+        let f: Facts = try decoded(bareFacts.replacingOccurrences(of: #""width":1920,"height":1080"#,
+                                                                  with: #""width":1920.0,"height":1079.6"#))
+        #expect(f.video.width == 1920 && f.video.height == 1080)
+    }
+
+    @Test func aTrackThatCannotBeReadIsDroppedAndNotTheVideo() throws {
+        let f: Facts = try decoded(bareFacts.replacingOccurrences(of: #""audio":[],"subs":[]"#, with: """
+            "audio":[{"channels":2},{"codec":"aac","channels":"two","lossless":1}],"subs":[{},{"codec":"subrip","forced":"no"}]
+            """))
+        #expect(f.audio == [.init(codec: "aac")])
+        #expect(f.subs == [.init(codec: "subrip")])
+    }
+
+    @Test func aBlockThatCannotBeReadIsNotStated() throws {
+        let f: Facts = try decoded("""
+            {"seconds":"long","video":{"codec":"hevc","width":3840,"height":2160,"fps":"24","hdr":"hdr10",
+             "dolbyVision":{"profile":"8"},"mastering":{"maxNits":1000},"light":7}}
+            """)
+        #expect(f.seconds == nil && f.video.fps == nil && f.video.hdr == "hdr10")
+        #expect(f.video.dolbyVision == nil && f.video.mastering == nil && f.video.light == nil)
+        #expect(f.audio.isEmpty && f.subs.isEmpty)
+    }
+
     @Test func aPartyDaemonTheHubCannotName() throws {
         let s: Shown = try decoded(#"{"personality":101,"name":null,"species":null,"art":null}"#)
         #expect(s == Shown(personality: 101, name: nil, species: nil, art: nil))
