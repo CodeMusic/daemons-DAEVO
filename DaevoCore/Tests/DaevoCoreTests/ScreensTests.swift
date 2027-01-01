@@ -4,9 +4,13 @@ import Testing
 
 private final class Keys: KeyStore {
     var key: String?
+    var broken = false
     init(_ key: String? = nil) { self.key = key }
     func get() -> String? { key }
-    func set(_ key: String) { self.key = key }
+    func set(_ key: String) -> Bool {
+        if !broken { self.key = key }
+        return !broken
+    }
     func clear() { key = nil }
 }
 
@@ -41,6 +45,15 @@ private let down: @Sendable (URLRequest) throws -> (Int, String) = { _ in throw 
 private let forgotten: @Sendable (URLRequest) throws -> (Int, String) = { _ in (403, #"{"error":"no"}"#) }
 
 private func asked(_ path: String) -> [URLRequest] { Stub.asked.filter { $0.url?.path == path } }
+
+private func watchingSent() -> [[String]] {
+    zip(Stub.asked, Stub.bodies).filter { $0.0.url?.path == "/api/daevo/watching" }
+        .compactMap { try? JSONDecoder().decode([String: [String]].self, from: $0.1)["members"] }
+}
+
+@MainActor private func until(_ met: () -> Bool) async {
+    while !met() { try? await Task.sleep(for: .milliseconds(1)) }
+}
 
 // nested so that it is serialized with the other users of Stub
 extension HubTests {
@@ -84,11 +97,11 @@ extension HubTests {
         }
 
         @Test func aWrongCodeSaysTheHubsWordsAndKeepsTheAddress() async {
-            let keys = Keys(), kept = Kept()
+            let keys = Keys(), kept = Kept(address: "hub.test")
             let s = screens(keys, kept, { _ in (403, #"{"error":"that code is not right"}"#) })
             await s.pair(address: "hub.test:4731", code: "000000")
             #expect(s.door == .pairing(said: "that code is not right"))
-            #expect(kept.address == "hub.test:4731")
+            #expect(kept.address == "hub.test")
             #expect(s.address == "hub.test:4731")
             #expect(keys.key == nil && !s.loading)
         }
@@ -185,8 +198,94 @@ extension HubTests {
             let opening = Task { await s.open() }
             while !s.loading { await Task.yield() }
             s.pairAgain()
+            #expect(!s.loading)
             await opening.value
             #expect(s.door == .pairing(said: nil))
+        }
+
+        @Test func aKeyThatCannotBeKeptIsSaid() async {
+            let keys = Keys()
+            keys.broken = true
+            let s = screens(keys, Kept(), hub())
+            await s.pair(address: "hub.test", code: "123456")
+            guard case .pairing(let said) = s.door else { Issue.record("\(s.door)"); return }
+            #expect(said?.contains("keep") == true)
+            #expect(!s.loaded && !s.loading)
+            #expect(asked("/api/daevo/party").isEmpty)
+        }
+
+        @Test func openingWithNoKeyKeepsTheWordsAlreadyThere() async {
+            let s = screens(Keys("old"), Kept(address: "hub.test"), forgotten)
+            await s.open()
+            let door = s.door
+            await s.open()
+            #expect(s.door == door && door != .pairing(said: nil))
+        }
+
+        @Test func typingClearsTheWords() async {
+            let s = screens(Keys(), Kept(), { _ in (403, #"{"error":"that code is not right"}"#) })
+            await s.pair(address: "hub.test", code: "1")
+            s.typing()
+            #expect(s.door == .pairing(said: nil))
+        }
+
+        @Test func aReloadDoesNotUndoAChoiceMadeMeanwhile() async {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub())
+            await s.open()
+            Stub.holds = { $0.url?.path == "/api/daevo/members" }
+            let reload = Task { await s.open() }
+            await until { !Stub.held.isEmpty }
+            await s.toggleWatching("a")
+            Stub.release()
+            await reload.value
+            #expect(s.watching == ["b", "a"])
+        }
+
+        @Test func aReloadAskedWhileAChoiceIsStillBeingSentDoesNotUndoIt() async {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub())
+            await s.open()
+            Stub.holds = { $0.url?.path == "/api/daevo/watching" }
+            let choice = Task { await s.toggleWatching("a") }
+            await until { !Stub.held.isEmpty }
+            await s.open()
+            #expect(s.watching == ["b", "a"])
+            Stub.release()
+            await choice.value
+        }
+
+        @Test func choicesAreSentOneAtATime() async {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub())
+            await s.open()
+            Stub.holds = { $0.url?.path == "/api/daevo/watching" }
+            let first = Task { await s.toggleWatching("a") }
+            await until { !Stub.held.isEmpty }
+            let second = Task { await s.toggleWatching("b") }
+            await until { s.watching == ["a"] }
+            try? await Task.sleep(for: .milliseconds(50))
+            #expect(watchingSent() == [["b", "a"]])
+            Stub.holds = { _ in false }
+            Stub.release()
+            await first.value
+            await second.value
+            #expect(watchingSent() == [["b", "a"], ["a"]])
+        }
+
+        @Test func aPartAskedDuringAReloadIsNotAddedToTheNewList() async throws {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub(total: 600))
+            await s.open()
+            await s.nearEnd(of: try #require(s.videos.last))
+            #expect(s.videos.count == 400)
+            let last = try #require(s.videos.last)
+            Stub.holds = { $0.url?.path == "/api/daevo/members" || $0.url?.query == "from=400" }
+            let reload = Task { await s.open() }
+            await until { !Stub.held.isEmpty }
+            let part = Task { await s.nearEnd(of: last) }
+            await until { Stub.held.count == 2 }
+            Stub.release { $0.url?.path == "/api/daevo/members" }
+            await reload.value
+            Stub.release()
+            await part.value
+            #expect(s.videos.count == 200)
         }
 
         @Test func aCancelledRequestChangesNothing() async {

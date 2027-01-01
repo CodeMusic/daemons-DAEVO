@@ -12,4 +12,6 @@
          <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A50000000000000000000001" BuildableName="Daevo.app" BlueprintName="Daevo" ReferencedContainer="container:Daevo.xcodeproj"/>
       </BuildableProductRunnable>
    </LaunchAction>
+   <ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES">
+   </ArchiveAction>
 </Scheme>

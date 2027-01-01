@@ -4,3 +4,4 @@
 *.bps
 build/
 DaevoCore/.build/
+xcuserdata/

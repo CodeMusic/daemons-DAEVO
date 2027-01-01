@@ -7,11 +7,21 @@ final class Stub: URLProtocol {
     nonisolated(unsafe) static var answer: @Sendable (URLRequest) throws -> (Int, String) = { _ in (200, "{}") }
     nonisolated(unsafe) static var asked: [URLRequest] = []
     nonisolated(unsafe) static var bodies: [Data] = []
+    /// answers to these wait, already made, until released
+    nonisolated(unsafe) static var holds: @Sendable (URLRequest) -> Bool = { _ in false }
+    nonisolated(unsafe) static var held: [(URLRequest, DispatchSemaphore)] = []
+
+    static func release(_ which: (URLRequest) -> Bool = { _ in true }) {
+        for (request, gate) in held where which(request) { gate.signal() }
+        held.removeAll { which($0.0) }
+    }
 
     static func session(_ answer: @escaping @Sendable (URLRequest) throws -> (Int, String)) -> URLSession {
         self.answer = answer
         asked = []
         bodies = []
+        release()
+        holds = { _ in false }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [Stub.self]
         return URLSession(configuration: config)
@@ -35,8 +45,20 @@ final class Stub: URLProtocol {
             stream.close()
         }
         Stub.bodies.append(body)
+        let answer = Result { try Stub.answer(request) }
+        guard Stub.holds(request) else { return deliver(answer) }
+        let gate = DispatchSemaphore(value: 0)
+        Stub.held.append((request, gate))
+        nonisolated(unsafe) let me = self
+        DispatchQueue.global().async {
+            gate.wait()
+            me.deliver(answer)
+        }
+    }
+
+    private func deliver(_ answer: Result<(Int, String), any Error>) {
         do {
-            let (status, text) = try Stub.answer(request)
+            let (status, text) = try answer.get()
             let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data(text.utf8))

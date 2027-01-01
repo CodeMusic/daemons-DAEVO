@@ -32,9 +32,14 @@ struct SofaView: View {
                     }
                 }
                 .scrollClipDisabled()
+                // full-width bands, so up and down work from anywhere in a row
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .focusSection()
             }
 
             NavigationLink("Library") { LibraryView(screens: screens) }   // DRAFT
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .focusSection()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

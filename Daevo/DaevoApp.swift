@@ -14,7 +14,8 @@ private struct RootView: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        content
+        // a container of its own, so the task runs once whatever door is shown
+        ZStack { content }
             .task { await screens.open() }
             // the party may have changed on a phone meanwhile
             .onChange(of: phase) { _, new in
@@ -53,6 +54,8 @@ private struct TroubleView: View {
                 Button("Try again") { Task { await screens.open() } }   // DRAFT
                 Button("Pair again") { screens.pairAgain() }   // DRAFT
             }
+            .frame(maxWidth: .infinity)
+            .focusSection()
         }
     }
 }

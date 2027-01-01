@@ -21,15 +21,24 @@ struct PairView: View {
                 Text(said).foregroundStyle(.yellow).multilineTextAlignment(.center)
             }
             TextField("Hub address, such as daemons-hub.local", text: $address)   // DRAFT
+                .font(.title3)
+                .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .focusSection()
             TextField("Six-figure code", text: $code)   // DRAFT
+                .font(.title3)
                 .keyboardType(.numberPad)
+                .focusSection()
             Button(screens.loading ? "One moment…" : "Pair this TV") {   // DRAFT
                 Task { await screens.pair(address: address, code: code) }
             }
             .disabled(screens.loading || address.isEmpty || code.isEmpty)
+            .frame(maxWidth: .infinity)
+            .focusSection()
         }
+        .onChange(of: address) { screens.typing() }
+        .onChange(of: code) { screens.typing() }
         .frame(maxWidth: 1000)
     }
 }

@@ -15,7 +15,7 @@ struct LibraryView: View {
             }
         } else {
             ScrollView {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 48) {
+                VStack(alignment: .leading, spacing: 48) {
                     section("Films", screens.videos.filter { !$0.isEpisode })   // DRAFT
                     section("Shows", screens.videos.filter(\.isEpisode))   // DRAFT
                 }
@@ -25,13 +25,17 @@ struct LibraryView: View {
 
     @ViewBuilder private func section(_ name: String, _ videos: [Video]) -> some View {
         if !videos.isEmpty {
-            Section {
-                ForEach(videos) { video in
-                    tile(video)
+            VStack(alignment: .leading, spacing: 32) {
+                Text(name).font(.title2.bold())
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 48) {
+                    ForEach(videos) { video in
+                        tile(video)
+                    }
                 }
-            } header: {
-                Text(name).font(.title2.bold()).frame(maxWidth: .infinity, alignment: .leading)
             }
+            // a band of its own, so the other section is reached from any column
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .focusSection()
         }
     }
 

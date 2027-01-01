@@ -4,7 +4,8 @@ import Observation
 /// Where the TV's key is kept.
 public protocol KeyStore {
     func get() -> String?
-    func set(_ key: String)
+    /// false when the key could not be kept
+    func set(_ key: String) -> Bool
     func clear()
 }
 
@@ -31,11 +32,12 @@ public protocol Notes: AnyObject {
     public private(set) var videos: [Video] = []
     public private(set) var total = 0
     /// a pairing or an opening is under way
-    public private(set) var loading = false
+    public var loading: Bool { underway != nil }
     /// home has something to show; until then it is not an empty house
     public private(set) var loaded = false
 
-    public var address: String? { notes.address }
+    /// as last typed; remembered for next time only once a hub there has taken a code
+    public private(set) var address: String?
 
     private let keys: any KeyStore
     private let notes: any Notes
@@ -46,6 +48,13 @@ public protocol Notes: AnyObject {
     private var opening = 0
     /// where the part of the library already asked for begins
     private var askedFrom: Int?
+    private var underway: Int?
+    private var begun = 0
+    /// how many times who is watching has been chosen here
+    private var choices = 0
+    /// the one request at a time that tells the hub who is watching
+    private var sending: Task<Void, Never>?
+    private var sender = 0
 
     /// how close to the last loaded video the next part is asked for
     private static let near = 24
@@ -53,6 +62,7 @@ public protocol Notes: AnyObject {
     public init(keys: some KeyStore, notes: some Notes, name: String = "Apple TV",   // DRAFT
                 session: URLSession = .shared) {
         (self.keys, self.notes, self.name, self.session) = (keys, notes, name, session)
+        address = notes.address
         door = keys.get() != nil && notes.address != nil ? .home : .pairing(said: nil)
     }
 
@@ -71,19 +81,23 @@ public protocol Notes: AnyObject {
 
     public func pair(address: String, code: String) async {
         guard !loading else { return }
-        loading = true
-        defer { loading = false }
+        let work = begin()
+        defer { end(work) }
+        self.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let base = Self.hubURL(address) else {
             door = .pairing(said: "That is not an address. Type the hub's name or number.")   // DRAFT
             return
         }
-        notes.address = address.trimmingCharacters(in: .whitespacesAndNewlines)
         let device = notes.device ?? "tv-" + UUID().uuidString.lowercased()
         notes.device = device
         do {
             let key = try await Hub.pair(base: base, code: code.trimmingCharacters(in: .whitespaces),
                                          name: name, device: device, session: session)
-            keys.set(key)
+            notes.address = self.address
+            guard keys.set(key) else {
+                door = .pairing(said: "This TV could not keep the hub's key, so it is not paired. Try again.")   // DRAFT
+                return
+            }
             loaded = false
             await load(Hub(base: base, key: key, session: session))
         } catch is CancellationError {
@@ -96,25 +110,56 @@ public protocol Notes: AnyObject {
     public func open() async {
         guard !loading else { return }
         guard let key = keys.get(), let base = notes.address.flatMap(Self.hubURL) else {
+            // words already there say why
+            if case .pairing = door { return }
             door = .pairing(said: nil)
             return
         }
-        loading = true
-        defer { loading = false }
+        let work = begin()
+        defer { end(work) }
         await load(Hub(base: base, key: key, session: session))
+    }
+
+    /// The words about the last try are stale once the person types.
+    public func typing() {
+        if case .pairing = door { door = .pairing(said: nil) }
     }
 
     public func pairAgain() {
         opening += 1
+        underway = nil
+        dropSender()
+        hub = nil
         door = .pairing(said: nil)
     }
 
     public func toggleWatching(_ id: String) async {
-        guard let hub else { return }
-        let now = opening
+        guard hub != nil else { return }
+        choices += 1
         watching = watching.contains(id) ? watching.filter { $0 != id } : watching + [id]
-        do { try await hub.watch(watching) }
-        catch { failed(error, since: now) }
+        if let sending { return await sending.value }
+        let task = Task { await send() }
+        sending = task
+        await task.value
+    }
+
+    /// Posts the whole list, again while it has changed since the last post.
+    private func send() async {
+        let mine = sender
+        var sent: [String]?
+        defer { if mine == sender { sending = nil } }
+        while mine == sender, sent != watching, let hub {
+            let now = opening, list = watching
+            do {
+                try await hub.watch(list)
+                sent = list
+            } catch is CancellationError {
+                return
+            } catch {
+                // a failure from before a reload is tried again with the reloaded hub
+                if now == opening { return failed(error, since: now) }
+            }
+        }
     }
 
     public func nearEnd(of video: Video) async {
@@ -125,7 +170,7 @@ public protocol Notes: AnyObject {
         let now = opening
         do {
             let next = try await hub.library(from: from)
-            guard now == opening else { return }
+            guard now == opening, videos.count == from else { return }
             let held = Set(videos.map(\.id))
             videos += next.videos.filter { !held.contains($0.id) }
             total = next.videos.isEmpty ? videos.count : next.total
@@ -146,6 +191,8 @@ public protocol Notes: AnyObject {
         self.hub = hub
         do {
             let (party, answered, _) = try await hub.party()
+            // a choice made here is newer than what the hub answers while it is being made or sent
+            let settled = sending == nil, before = choices
             let (people, watching) = try await hub.members()
             let library = try await hub.library(from: 0)
             guard now == opening else { return }
@@ -154,7 +201,8 @@ public protocol Notes: AnyObject {
             shown = seats.map { p in
                 answered.first { $0.personality == p } ?? Shown(personality: p, name: nil, species: nil, art: nil)
             }
-            (self.people, self.watching) = (people, watching)
+            self.people = people
+            if settled && choices == before { self.watching = watching }
             (videos, total, askedFrom) = (library.videos, library.total, nil)
             loaded = true
             door = .home
@@ -167,12 +215,29 @@ public protocol Notes: AnyObject {
         guard since == opening, !(error is CancellationError) else { return }
         if error as? HubError == .forgotten {
             keys.clear()
+            dropSender()
             hub = nil
             loaded = false
             door = .pairing(said: Self.words(error))
         } else {
             door = .lost(Self.words(error))
         }
+    }
+
+    private func begin() -> Int {
+        begun += 1
+        underway = begun
+        return begun
+    }
+
+    /// An abandoned load does not end the one that followed it.
+    private func end(_ work: Int) {
+        if underway == work { underway = nil }
+    }
+
+    private func dropSender() {
+        sender += 1
+        sending = nil
     }
 
     private static func words(_ error: any Error) -> String {
