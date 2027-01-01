@@ -19,7 +19,7 @@ private struct RootView: View {
             .task { await screens.open() }
             // the party may have changed on a phone meanwhile
             .onChange(of: phase) { _, new in
-                if new == .active, screens.door == .home { Task { await screens.open() } }
+                if new == .active, screens.door == .home { Task { await screens.refresh() } }
             }
     }
 

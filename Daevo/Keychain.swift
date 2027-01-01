@@ -3,10 +3,12 @@ import Foundation
 import os
 import Security
 
-/// The TV's key, and nothing else.
+/// One thing kept for this TV: its key by default.
 struct Keychain: KeyStore {
+    var account = "hub-key"
+
     private var item: [CFString: Any] {
-        [kSecClass: kSecClassGenericPassword, kSecAttrService: "ca.codemusic.daevo", kSecAttrAccount: "hub-key"]
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: "ca.codemusic.daevo", kSecAttrAccount: account]
     }
 
     func get() -> String? {
@@ -25,7 +27,7 @@ struct Keychain: KeyStore {
         new[kSecValueData] = Data(key.utf8)
         new[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(new as CFDictionary, nil)
-        if status != errSecSuccess { Logger().error("the key was not kept: \(status)") }
+        if status != errSecSuccess { Logger().error("\(account) was not kept: \(status)") }
         return status == errSecSuccess
     }
 

@@ -54,7 +54,8 @@ Then, in the app:
    brought to a TV, and people are named, through the hub's routes described in `docs/DAEVO.md` in
    [daemons-companion](https://github.com/CodeMusic/daemons-companion).
 
-The build is signed to run locally and needs no developer team. The TV keeps its key in the Keychain, so it pairs once.
+The build is signed to run locally and needs no developer team. For a real Apple TV or TestFlight, put your team in `Daevo/Local.xcconfig`
+(`DEVELOPMENT_TEAM = ...`), which git does not keep. The TV keeps its key in the Keychain, so it pairs once.
 
 **What is not here yet:** playing a film, the LIVE half of the readout, ratings, and the DAEMICOM's door.
 

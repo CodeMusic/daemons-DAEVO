@@ -152,8 +152,11 @@ extension HubTests {
             await s.open()
             guard case .pairing(let said) = s.door else { Issue.record("\(s.door)"); return }
             #expect(said?.contains("outside") == true)
-            #expect(keys.key == nil && !s.loaded)
+            #expect(keys.key == "old" && !s.loaded && s.paired)
             #expect(s.address == "hub.test")
+            Stub.answer = hub()
+            await s.open()
+            #expect(s.door == .home && s.loaded)
         }
 
         @Test func aForgottenKeyFromWatching() async {
@@ -163,7 +166,7 @@ extension HubTests {
             Stub.answer = forgotten
             await s.toggleWatching("a")
             guard case .pairing = s.door else { Issue.record("\(s.door)"); return }
-            #expect(keys.key == nil)
+            #expect(keys.key == "k")
         }
 
         @Test func noHubFromWatchingIsLost() async {
@@ -200,7 +203,7 @@ extension HubTests {
             guard case .pairing(let said) = door else { Issue.record("\(door)"); return }
             #expect(said?.contains("outside") == true)
             #expect(s.door == door)
-            #expect(keys.key == nil)
+            #expect(keys.key == "k")
         }
 
         @Test func aLateChoiceFailureDoesNotCoverTheForgottenWords() async {
@@ -218,7 +221,7 @@ extension HubTests {
             Stub.answer = forgotten
             await s.nearEnd(of: try #require(s.videos.last))
             guard case .pairing = s.door else { Issue.record("\(s.door)"); return }
-            #expect(keys.key == nil)
+            #expect(keys.key == "k")
         }
 
         @Test func noHubIsLostAndOpenTriesAgain() async {
@@ -285,6 +288,104 @@ extension HubTests {
             await s.pair(address: "hub.test", code: "1")
             s.typing()
             #expect(s.door == .pairing(said: nil))
+        }
+
+        @Test func aRefreshKeepsALibraryOfTheSameSize() async throws {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub(total: 600))
+            await s.open()
+            await s.nearEnd(of: try #require(s.videos.last))
+            #expect(s.videos.count == 400)
+            await s.refresh()
+            #expect(s.door == .home && s.videos.count == 400)
+            await s.nearEnd(of: try #require(s.videos.last))
+            #expect(s.videos.count == 600)
+        }
+
+        @Test func aRefreshTakesALibraryThatChangedSize() async throws {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub(total: 600))
+            await s.open()
+            await s.nearEnd(of: try #require(s.videos.last))
+            Stub.answer = hub(total: 601)
+            await s.refresh()
+            #expect(s.videos.count == 200 && s.total == 601)
+        }
+
+        @Test func aPartDroppedByARefreshIsAskedForAgain() async throws {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub(total: 600))
+            await s.open()
+            Stub.holds = { $0.url?.query == "from=200" }
+            let last = try #require(s.videos.last)
+            let part = Task { await s.nearEnd(of: last) }
+            await until { !Stub.held.isEmpty }
+            await s.refresh()
+            Stub.holds = { _ in false }
+            Stub.release()
+            await part.value
+            #expect(s.videos.count == 200)
+            await s.nearEnd(of: last)
+            #expect(s.videos.count == 400)
+        }
+
+        @Test func someoneRemovedOnAPhoneIsTakenOffQuietly() async {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub())
+            await s.open()
+            let fine = hub()
+            Stub.answer = { request in
+                switch request.url!.path {
+                case "/api/daevo/watching": (400, #"{"error":"unknown member"}"#)
+                case "/api/daevo/members": (200, #"{"members":[{"id":"b","name":"Bea"}],"watching":["b"],"me":null}"#)
+                default: try fine(request)
+                }
+            }
+            await s.toggleWatching("a")
+            #expect(s.door == .home)
+            #expect(s.people.map(\.name) == ["Bea"])
+            #expect(s.watching == ["b"])
+            #expect(watchingSent().count == 1)
+        }
+
+        @Test func aChoiceThatFailedBeforeAReloadIsSentAgainAfterIt() async {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub())
+            await s.open()
+            let fine = hub()
+            Stub.answer = { request in
+                if request.url!.path == "/api/daevo/watching" { throw URLError(.cannotConnectToHost) }
+                return try fine(request)
+            }
+            Stub.holds = { $0.url?.path == "/api/daevo/watching" }
+            let choice = Task { await s.toggleWatching("a") }
+            await until { !Stub.held.isEmpty }
+            await s.open()
+            Stub.answer = fine
+            Stub.holds = { _ in false }
+            Stub.release()
+            await choice.value
+            #expect(s.door == .home)
+            #expect(watchingSent() == [["b", "a"], ["b", "a"]])
+        }
+
+        @Test func askingForPartsStopsOncePairingAgainIsChosen() async {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub(total: 6, page: 2, bad: [0, 1, 2, 3]))
+            Stub.holds = { $0.url?.query == "from=2" }
+            let opening = Task { await s.open() }
+            await until { !Stub.held.isEmpty }
+            s.pairAgain()
+            Stub.holds = { _ in false }
+            Stub.release()
+            await opening.value
+            #expect(asked("/api/daevo/library").map(\.url?.query) == ["from=0", "from=2"])
+        }
+
+        @Test func anAddressTheSystemWillNotSendPlainHttpToIsSaid() async {
+            let s = screens(Keys(), Kept(), { _ in throw URLError(.appTransportSecurityRequiresSecureConnection) })
+            await s.pair(address: "hub.example", code: "123456")
+            guard case .pairing(let said) = s.door else { Issue.record("\(s.door)"); return }
+            #expect(said?.contains("home network only") == true)
+        }
+
+        @Test func withNoKeyThereIsNoHubToTryAgain() {
+            #expect(!screens(Keys(), Kept(address: "hub.test"), hub()).paired)
+            #expect(!screens(Keys("k"), Kept(), hub()).paired)
         }
 
         @Test func aReloadDoesNotUndoAChoiceMadeMeanwhile() async {

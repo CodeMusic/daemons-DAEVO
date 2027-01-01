@@ -36,6 +36,12 @@ struct PairView: View {
             .disabled(screens.loading || address.isEmpty || code.isEmpty)
             .frame(maxWidth: .infinity)
             .focusSection()
+            if screens.paired {
+                Button("Try the hub again") { Task { await screens.open() } }   // DRAFT
+                    .disabled(screens.loading)
+                    .frame(maxWidth: .infinity)
+                    .focusSection()
+            }
         }
         .onChange(of: address) { screens.typing() }
         .onChange(of: code) { screens.typing() }
