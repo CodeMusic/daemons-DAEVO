@@ -7,11 +7,11 @@
 DAEVO is the TV experience of [DAEMONS](https://github.com/CodeMusic/DAEMONS): an Apple TV app where your daemons watch
 with you.
 
-**Where it stands (2 January 2027): it can play a film.** The app pairs with a hub, shows the daemons on the sofa and who is
-watching, and lists the library. A film in a format Apple's player opens as it is (MP4 or MOV with H.264 or HEVC) plays
-straight from the machine that holds it, with THE READOUT in the player's info panel: FILE, and STREAM from what the
-player reports. It starts again where it was stopped on that TV. Any other film says why it cannot be played yet. This has
-not been tried on a real Apple TV. Every word on screen is a draft.
+**Where it stands (2 January 2027): playing a film is built and unit tested, and has not yet been run on a real Apple TV.**
+The app pairs with a hub, shows the daemons on the sofa and who is watching, and lists the library. A film in a format
+Apple's player opens as it is (MP4 or MOV with H.264 or HEVC) is to play straight from the machine that holds it, with THE
+READOUT in the player's info panel: STREAM from what the player reports, and FILE. It is to start again where it was stopped
+on that TV. Any other film says why it cannot be played yet. Every word on screen is a draft.
 
 ## What it is to be
 

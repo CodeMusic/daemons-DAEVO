@@ -68,13 +68,17 @@ public struct Hub: Sendable {
 
     /// The first of `urls` that answers for a file of exactly `size` bytes, given two seconds each. Nil also when cancelled.
     public static func reach(_ urls: [URL], size: Int64, session: URLSession) async -> URL? {
+        await reach(urls, size: size, session: session, limit: .seconds(2))
+    }
+
+    static func reach(_ urls: [URL], size: Int64, session: URLSession, limit: Duration) async -> URL? {
         for url in urls {
             if Task.isCancelled { break }
             // the request's own limit is only on idle time, so it is raced against a clock
             let holds = await withTaskGroup(of: Bool.self) { race in
                 race.addTask { await answers(url, size: size, session: session) }
                 race.addTask {
-                    try? await Task.sleep(for: .seconds(2))
+                    try? await Task.sleep(for: limit)
                     return false
                 }
                 defer { race.cancelAll() }
@@ -89,7 +93,7 @@ public struct Hub: Sendable {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
         request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
         // `bytes`, not `data`: a node that ignored the range would otherwise send the whole film
-        guard let (body, response) = try? await session.bytes(for: request) else { return false }
+        guard let (body, response) = try? await session.bytes(for: request, delegate: Unmoved()) else { return false }
         body.task.cancel()
         guard let http = response as? HTTPURLResponse, http.statusCode == 206,
               let range = http.value(forHTTPHeaderField: "Content-Range"), let slash = range.lastIndex(of: "/")
@@ -138,4 +142,10 @@ public struct Hub: Sendable {
         do { return try JSONDecoder().decode(Answer.self, from: data) }
         catch { throw HubError.unexpected(status) }
     }
+}
+
+/// Refuses to be redirected, so a redirect is itself the answer.
+private final class Unmoved: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { nil }
 }

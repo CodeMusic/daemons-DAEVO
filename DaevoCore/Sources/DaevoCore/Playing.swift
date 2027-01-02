@@ -14,6 +14,8 @@ import Observation
     public private(set) var state = State.asking
     /// 1, and 2 once a second ticket is wanted: `open()` is called for each
     public private(set) var attempt = 1
+    /// the film was paused when it failed, so the second try waits for the person
+    public private(set) var paused = false
 
     private let ask: @MainActor () async throws -> Ticket
     private let session: URLSession
@@ -33,11 +35,14 @@ import Observation
             let ticket = try await ask()
             let url = await Hub.reach(ticket.urls, size: Int64(video.size), session: session)
             guard !Task.isCancelled, now == attempt else { return }
-            state = url.map(State.ready) ?? .failed(
-                "\(video.nodeName) holds \(video.title.heading), and this TV cannot reach it. See that it is on and on the home network.")   // DRAFT
+            if let url {
+                state = .ready(url)
+            } else {
+                fail("This TV cannot reach \(video.nodeName), which holds it. See that it is on and on the home network.")   // DRAFT
+            }
         } catch is CancellationError {
         } catch {
-            if now == attempt { state = .failed(words(error)) }
+            if now == attempt { fail(words(error)) }
         }
     }
 
@@ -52,22 +57,29 @@ import Observation
     }
 
     /// The player failed. A film that `played` is asked for once more, as its ticket may have ended.
-    public func stopped(played: Bool, said: String?) {
+    public func stopped(played: Bool, paused: Bool = false, said: String?) {
         guard case .ready = state else { return }
         if played, attempt == 1 {
+            self.paused = paused
             attempt = 2
             state = .asking
         } else {
-            let what = played ? "\(video.title.heading) stopped playing." : "\(video.title.heading) could not be opened."   // DRAFT
-            state = .failed([what, said].compactMap { $0 }.joined(separator: " "))
+            fail(said, played: played)
         }
+    }
+
+    /// On the second try the film had been playing, however far that try got.
+    private func fail(_ why: String?, played: Bool = false) {
+        let name = video.title.heading
+        let what = played || attempt > 1 ? "\(name) stopped playing." : "\(name) could not be opened."   // DRAFT
+        state = .failed([what, why].compactMap { $0 }.joined(separator: " "))
     }
 
     private func words(_ error: any Error) -> String {
         switch error as? HubError {
         case .refused("cannot play"): Readout.why(nil)
-        case .refused("away"): "\(video.nodeName) holds \(video.title.heading), and is not offering it now. See that it is on."   // DRAFT
-        case .refused("not here"): "\(video.title.heading) is no longer in the library."   // DRAFT
+        case .refused("away"): "\(video.nodeName), which holds it, is not offering it now. See that it is on."   // DRAFT
+        case .refused("not here"): "It is no longer in the library."   // DRAFT
         default: Screens.words(error)
         }
     }

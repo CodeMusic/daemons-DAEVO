@@ -61,15 +61,19 @@ private struct Player: UIViewControllerRepresentable {
     let player: AVPlayer
     private let playing: Playing
     private var opening: Task<Void, Never>?
-    /// the opening seek has landed, so the player's time may be kept
+    /// the opening seek is over, so the player's time may be kept
     private var opened = false
+    /// the person moved while the opening seek was landing
+    private var moved = false
+    private var paused: Bool
     private var ended = false
     private var status: NSKeyValueObservation?
-    private var failure: (any NSObjectProtocol)?
+    private var notices: [any NSObjectProtocol] = []
     private var clock: Any?
 
     init(_ playing: Playing, url: URL) {
         self.playing = playing
+        paused = playing.paused
         item = AVPlayerItem(url: url)
         player = AVPlayer()
         item.externalMetadata = [Self.title(playing.video.title.heading)]
@@ -77,19 +81,26 @@ private struct Player: UIViewControllerRepresentable {
         status = item.observe(\.status) { [weak self] _, _ in
             Task { @MainActor in self?.statusChanged() }
         }
-        failure = NotificationCenter.default.addObserver(
+        notices.append(NotificationCenter.default.addObserver(
             forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main
         ) { [weak self] note in
             let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? any Error
             let said = error?.localizedDescription
             MainActor.assumeIsolated { self?.failed(said) }
-        }
+        })
+        let why = AVPlayer.rateDidChangeReasonKey
+        notices.append(NotificationCenter.default.addObserver(
+            forName: AVPlayer.rateDidChangeNotification, object: player, queue: .main
+        ) { [weak self] note in
+            let reason = note.userInfo?[why] as? AVPlayer.RateDidChangeReason
+            MainActor.assumeIsolated { self?.rateChanged(reason) }
+        })
         player.replaceCurrentItem(with: item)
     }
 
     /// The person left, or a second try takes over.
     func leave() {
-        if opened, !ended, item.status == .readyToPlay { playing.keep(at: player.currentTime().seconds) }
+        if opened { passed(player.currentTime().seconds) }
         end()
     }
 
@@ -104,32 +115,39 @@ private struct Player: UIViewControllerRepresentable {
     private func open() async {
         let length = item.duration.seconds
         let place = playing.start(length: length.isFinite && length > 0 ? length : playing.video.facts.seconds ?? 0)
-        var landed = place == 0
-        // a move of the person's own interrupts a seek
-        for _ in 0..<3 where !landed && !ended {
+        if place > 0 {
             let second = CMTime(seconds: 1, preferredTimescale: 600)
-            landed = await player.seek(to: CMTime(seconds: place, preferredTimescale: 600),
+            // false when a move of the person's own took over, which then stands
+            moved = await !player.seek(to: CMTime(seconds: place, preferredTimescale: 600),
                                        toleranceBefore: second, toleranceAfter: second)
         }
-        guard !ended else { return }
-        // where it never landed the film plays on, and the place already kept is left alone
-        if landed {
-            opened = true
-            clock = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 10, preferredTimescale: 600), queue: .main) { [weak self] time in
-                MainActor.assumeIsolated { self?.passed(time.seconds) }
-            }
+        guard !ended, item.status == .readyToPlay else { return }
+        opened = true
+        clock = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 10, preferredTimescale: 600), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.passed(time.seconds) }
         }
-        player.play()
+        if !paused { player.play() }
+    }
+
+    /// A rate that fell because the film failed is not a pause.
+    private func rateChanged(_ reason: AVPlayer.RateDidChangeReason?) {
+        if player.rate != 0 {
+            paused = false
+        } else if reason == .setRateCalled || reason == .appBackgrounded || reason == .audioSessionInterrupted {
+            paused = true
+        }
     }
 
     private func passed(_ seconds: Double) {
+        // until the person's own move lands the player still says 0, which would lose the kept place
+        if moved, seconds == 0 { return }
         if !ended, item.status == .readyToPlay { playing.keep(at: seconds) }
     }
 
     private func failed(_ said: String?) {
         guard !ended else { return }
         end()
-        playing.stopped(played: opened, said: said)
+        playing.stopped(played: opened, paused: paused, said: said)
     }
 
     private func end() {
@@ -137,8 +155,8 @@ private struct Player: UIViewControllerRepresentable {
         opening?.cancel()
         status = nil
         if let clock { player.removeTimeObserver(clock) }
-        if let failure { NotificationCenter.default.removeObserver(failure) }
-        (clock, failure) = (nil, nil)
+        notices.forEach(NotificationCenter.default.removeObserver)
+        (clock, notices) = (nil, [])
         player.pause()
         player.replaceCurrentItem(with: nil)
     }
@@ -162,13 +180,10 @@ private struct ReadoutPanel: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                ReadoutLines(name: "FILE", lines: Readout.file(video.facts), line: $line)   // DRAFT
                 if let stream {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("STREAM").font(.headline)   // DRAFT
-                        Text(stream).font(.callout.monospaced()).padding(8)
-                    }
+                    ReadoutLines(name: "STREAM", lines: [stream], line: $line)   // DRAFT
                 }
+                ReadoutLines(name: "FILE", lines: Readout.file(video.facts), line: $line, from: 1)   // DRAFT
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -195,6 +210,8 @@ struct ReadoutLines: View {
     let name: String
     let lines: [String]
     let line: FocusState<Int?>.Binding
+    /// the first line's number, where lists share a focus
+    var from = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -204,9 +221,9 @@ struct ReadoutLines: View {
                     .font(.callout.monospaced())
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.secondary.opacity(line.wrappedValue == n ? 0.3 : 0), in: .rect(cornerRadius: 8))
+                    .background(.secondary.opacity(line.wrappedValue == from + n ? 0.3 : 0), in: .rect(cornerRadius: 8))
                     .focusable()
-                    .focused(line, equals: n)
+                    .focused(line, equals: from + n)
             }
         }
         .focusSection()

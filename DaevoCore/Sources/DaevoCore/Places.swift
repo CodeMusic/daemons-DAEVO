@@ -14,10 +14,11 @@ public struct Places {
         return length.isFinite && length > 0 && length - at < 60 ? 0 : at
     }
 
+    /// A time in the first minute is not stored, and forgets the place before it: the person went back to the start.
     public mutating func keep(_ id: String, at seconds: Double, now: Date) {
         guard seconds.isFinite, seconds >= 0 else { return }
         var all = kept
-        all[id] = [seconds, now.timeIntervalSince1970]
+        all[id] = seconds < 60 ? nil : [seconds, now.timeIntervalSince1970]
         if all.count > most {
             for old in all.sorted(by: { $0.value.last ?? 0 < $1.value.last ?? 0 }).prefix(all.count - most) {
                 all[old.key] = nil

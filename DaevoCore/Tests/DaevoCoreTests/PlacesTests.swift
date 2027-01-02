@@ -34,6 +34,33 @@ import Testing
         }
     }
 
+    /// a place from before short ones were dropped
+    @Test(arguments: [0, Double.nan]) func theFirstMinuteStartsOverWhateverTheLength(length: Double) {
+        with { places, defaults in
+            defaults.set(["a": [59.0, 1], "b": [60.0, 1]], forKey: "places")
+            #expect(places.place(of: "a", length: length) == 0)
+            #expect(places.place(of: "b", length: length) == 60)
+        }
+    }
+
+    @Test func aPlaceInTheFirstMinuteIsNotStored() {
+        with(most: 1) { places, defaults in
+            places.keep("a", at: 600, now: at(1))
+            places.keep("b", at: 59.9, now: at(2))
+            #expect(places.place(of: "a", length: 7200) == 600)
+            #expect((defaults.dictionary(forKey: "places") ?? [:]).count == 1)
+        }
+    }
+
+    @Test func goingBackToTheStartForgetsThePlace() {
+        with { places, defaults in
+            places.keep("a", at: 600, now: at(1))
+            places.keep("a", at: 20, now: at(2))
+            #expect(places.place(of: "a", length: 7200) == 0)
+            #expect(defaults.dictionary(forKey: "places")?["a"] == nil)
+        }
+    }
+
     @Test(arguments: [0, -1, Double.nan, Double.infinity]) func aLengthThatIsNotKnown(length: Double) {
         with { places, _ in
             places.keep("a", at: 600, now: at(1))

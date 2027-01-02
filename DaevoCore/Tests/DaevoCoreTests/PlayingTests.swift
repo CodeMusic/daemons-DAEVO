@@ -48,17 +48,38 @@ extension HubTests {
             #expect(p.state == .ready(home))
         }
 
-        @Test func aFileNotReachedNamesTheMachine() async {
+        @Test func aFileNotReachedNamesTheMachineAndTheFilm() async {
             let p = playing(Tickets(ticket(home)), size: 999)
             await p.open()
             #expect(said(p)?.contains("Den") == true)
+            #expect(said(p)?.hasPrefix("Example could not be opened.") == true)
         }
 
-        @Test(arguments: ["cannot play", "away", "not here"]) func aRefusalIsSaidInPlainWords(hub: String) async {
-            let p = playing(Tickets(.failure(HubError.refused(hub))))
+        @Test(arguments: [HubError.refused("cannot play"), .refused("away"), .refused("not here"), .unreachable, .unexpected(500)])
+        func aHubsFailureIsSaidInPlainWordsWithTheFilmsName(error: HubError) async {
+            let p = playing(Tickets(.failure(error)))
             await p.open()
-            #expect(said(p)?.hasSuffix(".") == true)
-            #expect(said(p)?.contains(hub) == false)
+            #expect(said(p)?.hasPrefix("Example could not be opened. ") == true)
+            if case .refused(let hub) = error { #expect(said(p)?.contains(hub) == false) }
+        }
+
+        @Test func aSecondTryThatFailsSaysTheFilmStopped() async {
+            for second in [ticket(again), .failure(HubError.unreachable)] {
+                let p = playing(Tickets(ticket(home), second))
+                await p.open()
+                p.stopped(played: true, said: nil)
+                await p.open()
+                p.stopped(played: false, said: "Cannot Open")
+                #expect(said(p)?.hasPrefix("Example stopped playing. ") == true)
+            }
+        }
+
+        @Test(arguments: [true, false]) func aSecondTryIsPausedIfTheFilmWas(paused: Bool) async {
+            let p = playing(Tickets(ticket(home)))
+            #expect(!p.paused)
+            await p.open()
+            p.stopped(played: true, paused: paused, said: nil)
+            #expect(p.paused == paused)
         }
 
         @Test func aCancelledAskingSaysNothing() async {

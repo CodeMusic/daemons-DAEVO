@@ -78,18 +78,33 @@ final class Stub: URLProtocol {
     }
 }
 
-/// sends each request on to itself every 700 ms, so it is never idle for long and never answers
-private final class Wanderer: URLProtocol {
+/// never answers and never fails
+private final class Silent: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {}
+}
+
+/// sends any request to `home` on to `away`, which answers as the film
+private final class Onward: URLProtocol {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
 
     override func startLoading() {
-        nonisolated(unsafe) let me = self
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.7) {
-            let on = HTTPURLResponse(url: me.request.url!, statusCode: 307, httpVersion: nil, headerFields: nil)!
-            me.client?.urlProtocol(me, wasRedirectedTo: me.request, redirectResponse: on)
+        let url = request.url!
+        guard url == home else {
+            let film = HTTPURLResponse(url: url, statusCode: 206, httpVersion: nil, headerFields: ["Content-Range": "bytes 0-0/1000"])!
+            client?.urlProtocol(self, didReceive: film, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data("x".utf8))
+            client?.urlProtocolDidFinishLoading(self)
+            return
         }
+        let on = HTTPURLResponse(url: url, statusCode: 307, httpVersion: nil, headerFields: ["Location": away.absoluteString])!
+        client?.urlProtocol(self, wasRedirectedTo: URLRequest(url: away), redirectResponse: on)
+        client?.urlProtocol(self, didReceive: on, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocolDidFinishLoading(self)
     }
 }
 
@@ -286,13 +301,29 @@ extension HubTests {
             #expect(await Hub.reach([], size: 1, session: node([:])) == nil)
         }
 
-        @Test func twoSecondsInAllForEach() async {
+        /// shorter than the request's own limit of two seconds on idle time, so only the limit in all can end it
+        @Test func eachIsGivenSoLongInAll() async {
             let config = URLSessionConfiguration.ephemeral
-            config.protocolClasses = [Wanderer.self]
+            config.protocolClasses = [Silent.self]
             let begun = ContinuousClock.now
-            #expect(await Hub.reach([home], size: 1, session: URLSession(configuration: config)) == nil)
-            let took = ContinuousClock.now - begun
-            #expect(took >= .milliseconds(1900) && took < .seconds(4))
+            let found = await Hub.reach([home], size: 1, session: URLSession(configuration: config), limit: .milliseconds(200))
+            #expect(found == nil)
+            #expect(ContinuousClock.now - begun < .milliseconds(1500))
+        }
+
+        @Test func aRedirectIsNoAnswer() async {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [Onward.self]
+            #expect(await Hub.reach([home], size: 1000, session: URLSession(configuration: config)) == nil)
+        }
+
+        /// a node sends the whole film to anyone who asks for no part of it
+        @Test func onlyTheFirstByteIsAskedFor() async {
+            let session = Stub.session { request in
+                (request.value(forHTTPHeaderField: "Range") == "bytes=0-0" ? 206 : 200, "x")
+            }
+            Stub.headers = { _ in ["Content-Range": "bytes 0-0/1000"] }
+            #expect(await Hub.reach([home], size: 1000, session: session) == home)
         }
 
         @Test func aCancelledReachAsksNoFurther() async {
