@@ -66,21 +66,35 @@ public struct Hub: Sendable {
         return Ticket(urls: urls, until: Date(timeIntervalSince1970: a.until / 1000))
     }
 
-    /// The first of `urls` that answers for a file of exactly `size` bytes. Nil also when cancelled.
+    /// The first of `urls` that answers for a file of exactly `size` bytes, given two seconds each. Nil also when cancelled.
     public static func reach(_ urls: [URL], size: Int64, session: URLSession) async -> URL? {
         for url in urls {
             if Task.isCancelled { break }
-            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
-            request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-            // `bytes`, not `data`: a node that ignored the range would otherwise send the whole film
-            guard let (body, response) = try? await session.bytes(for: request) else { continue }
-            body.task.cancel()
-            guard let http = response as? HTTPURLResponse, http.statusCode == 206,
-                  let range = http.value(forHTTPHeaderField: "Content-Range"), let slash = range.lastIndex(of: "/"),
-                  Int64(range[range.index(after: slash)...]) == size else { continue }
-            return url
+            // the request's own limit is only on idle time, so it is raced against a clock
+            let holds = await withTaskGroup(of: Bool.self) { race in
+                race.addTask { await answers(url, size: size, session: session) }
+                race.addTask {
+                    try? await Task.sleep(for: .seconds(2))
+                    return false
+                }
+                defer { race.cancelAll() }
+                return await race.next() ?? false
+            }
+            if holds { return url }
         }
         return nil
+    }
+
+    private static func answers(_ url: URL, size: Int64, session: URLSession) async -> Bool {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        // `bytes`, not `data`: a node that ignored the range would otherwise send the whole film
+        guard let (body, response) = try? await session.bytes(for: request) else { return false }
+        body.task.cancel()
+        guard let http = response as? HTTPURLResponse, http.statusCode == 206,
+              let range = http.value(forHTTPHeaderField: "Content-Range"), let slash = range.lastIndex(of: "/")
+        else { return false }
+        return Int64(range[range.index(after: slash)...]) == size
     }
 
     public func artURL(_ path: String) -> URL { url(path) }

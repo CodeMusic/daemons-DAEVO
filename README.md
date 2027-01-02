@@ -7,8 +7,11 @@
 DAEVO is the TV experience of [DAEMONS](https://github.com/CodeMusic/DAEMONS): an Apple TV app where your daemons watch
 with you.
 
-**Where it stands (1 January 2027): the first slice.** The app pairs with a hub, shows the daemons on the sofa and who is
-watching, lists the library and gives a film's FILE readout. It plays nothing yet. Every word on screen is a draft.
+**Where it stands (2 January 2027): it can play a film.** The app pairs with a hub, shows the daemons on the sofa and who is
+watching, and lists the library. A film in a format Apple's player opens as it is (MP4 or MOV with H.264 or HEVC) plays
+straight from the machine that holds it, with THE READOUT in the player's info panel: FILE, and STREAM from what the
+player reports. It starts again where it was stopped on that TV. Any other film says why it cannot be played yet. This has
+not been tried on a real Apple TV. Every word on screen is a draft.
 
 ## What it is to be
 
@@ -57,7 +60,11 @@ Then, in the app:
 The build is signed to run locally and needs no developer team. For a real Apple TV or TestFlight, put your team in `Daevo/Local.xcconfig`
 (`DEVELOPMENT_TEAM = ...`), which git does not keep. The TV keeps its key in the Keychain, so it pairs once.
 
-**What is not here yet:** playing a film, the LIVE half of the readout, ratings, and the DAEMICOM's door.
+To play a film, the machine that holds it must be offering its folder to the hub, and this TV must be able to reach that
+machine: the hub hands out a ticket and never carries the video.
+
+**What is not here yet:** MKV and the other formats Apple's player does not open, the readout's SCREEN row, ratings, and the
+DAEMICOM's door.
 
 ## Where the rest is
 

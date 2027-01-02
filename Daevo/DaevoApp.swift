@@ -19,7 +19,11 @@ private struct RootView: View {
             .task { await screens.open() }
             // the party may have changed on a phone meanwhile
             .onChange(of: phase) { _, new in
-                if new == .active, screens.door == .home { Task { await screens.refresh() } }
+                if new == .active, screens.door == .home, screens.playing == nil { Task { await screens.refresh() } }
+            }
+            // over every door, so a film outlasts what changes beneath it
+            .fullScreenCover(item: Binding(get: { screens.playing }, set: { if $0 == nil { screens.stopPlaying() } })) {
+                PlayerView(playing: $0)
             }
     }
 

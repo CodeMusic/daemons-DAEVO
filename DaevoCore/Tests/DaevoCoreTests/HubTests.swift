@@ -78,6 +78,21 @@ final class Stub: URLProtocol {
     }
 }
 
+/// sends each request on to itself every 700 ms, so it is never idle for long and never answers
+private final class Wanderer: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        nonisolated(unsafe) let me = self
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.7) {
+            let on = HTTPURLResponse(url: me.request.url!, statusCode: 307, httpVersion: nil, headerFields: nil)!
+            me.client?.urlProtocol(me, wasRedirectedTo: me.request, redirectResponse: on)
+        }
+    }
+}
+
 private let base = URL(string: "http://hub.test:8080")!
 private let down: @Sendable (URLRequest) throws -> (Int, String) = { _ in throw URLError(.cannotConnectToHost) }
 
@@ -269,6 +284,15 @@ extension HubTests {
 
         @Test func nothingToReach() async {
             #expect(await Hub.reach([], size: 1, session: node([:])) == nil)
+        }
+
+        @Test func twoSecondsInAllForEach() async {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [Wanderer.self]
+            let begun = ContinuousClock.now
+            #expect(await Hub.reach([home], size: 1, session: URLSession(configuration: config)) == nil)
+            let took = ContinuousClock.now - begun
+            #expect(took >= .milliseconds(1900) && took < .seconds(4))
         }
 
         @Test func aCancelledReachAsksNoFurther() async {

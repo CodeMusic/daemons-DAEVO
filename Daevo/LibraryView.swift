@@ -41,7 +41,7 @@ struct LibraryView: View {
 
     private func tile(_ video: Video) -> some View {
         NavigationLink {
-            FilmView(video: video)
+            FilmView(screens: screens, video: video)
         } label: {
             VStack(alignment: .leading, spacing: 8) {
                 Text(video.title.heading).font(.headline).lineLimit(2)

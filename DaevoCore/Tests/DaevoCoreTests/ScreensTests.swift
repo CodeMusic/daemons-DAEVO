@@ -552,6 +552,37 @@ extension HubTests {
             #expect(s.artURL(s.shown[1]) == nil)
         }
 
+        @Test func playingAFilmAndLeavingIt() async throws {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub())
+            await s.open()
+            let video = try #require(s.videos.first)
+            s.play(video)
+            #expect(s.playing?.video == video)
+            s.stopPlaying()
+            #expect(s.playing == nil && s.door == .home)
+        }
+
+        @Test func aKeyForgottenWhilePlayingReturnsToPairing() async throws {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub())
+            await s.open()
+            s.play(try #require(s.videos.first))
+            Stub.answer = forgotten
+            await s.playing?.open()
+            #expect(s.playing == nil)
+            guard case .pairing(let said) = s.door else { Issue.record("\(s.door)"); return }
+            #expect(said != nil)
+        }
+
+        @Test func noHubWhilePlayingLeavesHomeAlone() async throws {
+            let s = screens(Keys("k"), Kept(address: "hub.test"), hub())
+            await s.open()
+            s.play(try #require(s.videos.first))
+            Stub.answer = down
+            await s.playing?.open()
+            guard case .failed = s.playing?.state else { Issue.record("no words"); return }
+            #expect(s.door == .home)
+        }
+
         @Test func anOlderHubStillSeatsTheParty() async {
             let s = screens(Keys("k"), Kept(address: "hub.test"), hub(shown: "[]", party: #"{"lead":null,"daemons":[101,102]}"#))
             await s.open()
