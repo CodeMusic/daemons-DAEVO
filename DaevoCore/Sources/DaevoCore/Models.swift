@@ -1,3 +1,5 @@
+import Foundation
+
 /// A value that may fail to decode without failing the list it is in.
 struct Lossy<Value: Decodable>: Decodable {
     let value: Value?
@@ -19,11 +21,36 @@ public struct Video: Decodable, Identifiable, Equatable, Sendable {
     public let size: Int
     public let title: Title
     public let facts: Facts
+    /// false from a hub that does not say
+    public let plays: Bool
+    /// the hub's reason when it does not play
+    public let why: String?
 
-    public init(id: String, node: String, nodeName: String, path: String, size: Int, title: Title, facts: Facts) {
+    public init(id: String, node: String, nodeName: String, path: String, size: Int, title: Title, facts: Facts,
+                plays: Bool = false, why: String? = nil) {
         (self.id, self.node, self.nodeName, self.path) = (id, node, nodeName, path)
         (self.size, self.title, self.facts) = (size, title, facts)
+        (self.plays, self.why) = (plays, why)
     }
+
+    private enum Key: String, CodingKey { case id, node, nodeName, path, size, title, facts, plays, why }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        self.init(id: try c.decode(String.self, forKey: .id), node: try c.decode(String.self, forKey: .node),
+                  nodeName: try c.decode(String.self, forKey: .nodeName), path: try c.decode(String.self, forKey: .path),
+                  size: try c.decode(Int.self, forKey: .size), title: try c.decode(Title.self, forKey: .title),
+                  facts: try c.decode(Facts.self, forKey: .facts),
+                  plays: c.lenient(.plays) ?? false, why: c.lenient(.why))
+    }
+}
+
+/// Leave to play one film for a while. Its URLs carry the ticket, so they are never logged.
+public struct Ticket: Equatable, Sendable {
+    public let urls: [URL]
+    public let until: Date
+
+    public init(urls: [URL], until: Date) { (self.urls, self.until) = (urls, until) }
 }
 
 public enum Title: Decodable, Equatable, Sendable {

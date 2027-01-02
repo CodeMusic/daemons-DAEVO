@@ -4,7 +4,7 @@ import SwiftUI
 /// Films, then shows, in the hub's order.
 struct LibraryView: View {
     let screens: Screens
-    private let columns = [GridItem(.adaptive(minimum: 380), spacing: 48)]
+    private static let columns = 4
 
     var body: some View {
         if screens.videos.isEmpty {
@@ -27,21 +27,28 @@ struct LibraryView: View {
         if !videos.isEmpty {
             VStack(alignment: .leading, spacing: 32) {
                 Text(name).font(.title2.bold())
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 48) {
-                    ForEach(videos) { video in
-                        tile(video)
-                    }
+                LazyVStack(alignment: .leading, spacing: 48) {
+                    ForEach(videos.rows(of: Self.columns), id: \.first?.id) { row($0) }
                 }
             }
-            // a band of its own, so the other section is reached from any column
             .frame(maxWidth: .infinity, alignment: .leading)
-            .focusSection()
         }
+    }
+
+    /// A full-width band, so a short row is reached from any column.
+    private func row(_ videos: [Video]) -> some View {
+        HStack(alignment: .top, spacing: 48) {
+            ForEach(videos) { tile($0) }
+            ForEach(videos.count..<Self.columns, id: \.self) { _ in
+                Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+            }
+        }
+        .focusSection()
     }
 
     private func tile(_ video: Video) -> some View {
         NavigationLink {
-            FilmView(video: video)
+            FilmView(screens: screens, video: video)
         } label: {
             VStack(alignment: .leading, spacing: 8) {
                 Text(video.title.heading).font(.headline).lineLimit(2)

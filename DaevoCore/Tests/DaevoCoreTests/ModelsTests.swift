@@ -47,6 +47,24 @@ func videoJSON(title: String, facts: String) -> String {
         #expect(v.facts.subs.first?.forced == true)
     }
 
+    private func film(_ extra: String) throws -> Video {
+        try decoded(videoJSON(title: #"{"kind":"film","name":"Example","year":2001}"#, facts: bareFacts)
+            .replacingOccurrences(of: #""added":1"#, with: extra + #""added":1"#))
+    }
+
+    @Test func whetherItPlays() throws {
+        let yes = try film(#""plays":true,"#)
+        #expect(yes.plays && yes.why == nil)
+        let no = try film(#""plays":false,"why":"container","#)
+        #expect(!no.plays && no.why == "container")
+    }
+
+    @Test(arguments: ["", #""plays":null,"#, #""plays":"yes","why":7,"#])
+    func aHubThatDoesNotSayItPlaysIsReadAsNo(extra: String) throws {
+        let v = try film(extra)
+        #expect(!v.plays && v.why == nil)
+    }
+
     @Test func aFilmWithNoYear() throws {
         let t: Title = try decoded(#"{"kind":"film","name":"Harbour Lights","year":null}"#)
         #expect(t == .film(name: "Harbour Lights", year: nil))

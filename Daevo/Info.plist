@@ -4,7 +4,7 @@
 <!-- the hub is at home, over plain http -->
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <!-- DRAFT -->
-<key>NSLocalNetworkUsageDescription</key><string>DAEVO talks to your household's hub on your home network.</string>
+<key>NSLocalNetworkUsageDescription</key><string>DAEVO talks to your household's hub on your home network, and plays films from the machine that holds them.</string>
 <!-- only the system's own https -->
 <key>ITSAppUsesNonExemptEncryption</key><false/>
 </dict></plist>

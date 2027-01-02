@@ -15,6 +15,31 @@ public enum Readout {
         return [joined(picture, by: " · ") ?? ""] + facts.audio.map(track)
     }
 
+    /// What the player reports while it plays. A number it does not know comes as nil or below zero.
+    public static func stream(observedBitRate: Double?, indicatedBitRate: Double?, stalls: Int?, droppedFrames: Int?) -> String? {
+        func stated(_ bits: Double?) -> String? { bits.flatMap { $0.isFinite ? rate($0) : nil } }
+        func count(_ n: Int?, _ one: String, _ many: String) -> String? {
+            n.flatMap { $0 < 0 ? nil : "\($0) \($0 == 1 ? one : many)" }
+        }
+        return joined([
+            stated(observedBitRate).map { "network \($0)" },   // DRAFT
+            stated(indicatedBitRate).map { "stream \($0)" },   // DRAFT
+            count(stalls, "stall", "stalls"),   // DRAFT
+            count(droppedFrames, "dropped frame", "dropped frames"),   // DRAFT
+        ], by: " · ")
+    }
+
+    /// In place of PLAY, from the hub's reason.
+    public static func why(_ why: String?) -> String {
+        switch why {
+        case "not read yet": "Not ready to play: this file has not been read yet."   // DRAFT
+        case "container": "Cannot be played yet: Apple TV does not open this kind of file."   // DRAFT
+        case "video": "Cannot be played yet: Apple TV does not open this kind of picture."   // DRAFT
+        case "audio": "Cannot be played yet: Apple TV does not open this kind of sound."   // DRAFT
+        default: "This cannot be played yet."   // DRAFT
+        }
+    }
+
     /// for a tile: the size's usual name, and the range when it is more than SDR
     public static func tag(_ facts: Facts) -> String? {
         let v = facts.video
@@ -32,10 +57,14 @@ public enum Readout {
     }
 
     private static func bitRate(_ bits: Double) -> String? {
+        rate(bits).map { "\($0) avg" }   // DRAFT
+    }
+
+    private static func rate(_ bits: Double) -> String? {
         // from here a whole number of kilobits would read 1000
-        if bits >= 999_500 { return "\(String(format: "%.1f", bits / 1_000_000)) Mb/s avg" }   // DRAFT
+        if bits >= 999_500 { return "\(String(format: "%.1f", bits / 1_000_000)) Mb/s" }   // DRAFT
         let kilobits = (bits / 1000).rounded()
-        return kilobits < 1 ? nil : "\(number(kilobits, places: 0)) kb/s avg"   // DRAFT
+        return kilobits < 1 ? nil : "\(number(kilobits, places: 0)) kb/s"   // DRAFT
     }
 
     private static func track(_ a: Facts.Audio) -> String {

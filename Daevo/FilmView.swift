@@ -2,6 +2,7 @@ import DaevoCore
 import SwiftUI
 
 struct FilmView: View {
+    let screens: Screens
     let video: Video
     @Environment(\.dismiss) private var dismiss
     @FocusState private var line: Int?
@@ -15,8 +16,14 @@ struct FilmView: View {
                         Text(detail).font(.title3)
                     }
                     Text("Held on \(video.nodeName)").foregroundStyle(.secondary)   // DRAFT
-                    readout
-                    Text("Playing is not built yet.").foregroundStyle(.secondary)   // DRAFT
+                    if video.plays {
+                        Button("Play", systemImage: "play.fill") { screens.play(video) }   // DRAFT
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .focusSection()
+                    } else {
+                        Text(Readout.why(video.why)).foregroundStyle(.secondary)
+                    }
+                    ReadoutLines(name: "FILE", lines: Readout.file(video.facts), line: $line)   // DRAFT
                     Button("Back") { dismiss() }   // DRAFT
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .focusSection()
@@ -28,22 +35,5 @@ struct FilmView: View {
                 if line == 0 { withAnimation { scroll.scrollTo("top", anchor: .top) } }
             }
         }
-    }
-
-    /// Each line takes the focus, which is what scrolls a long list on a TV.
-    private var readout: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("FILE").font(.headline)   // DRAFT
-            ForEach(Array(Readout.file(video.facts).enumerated()), id: \.offset) { n, text in
-                Text(text)
-                    .font(.callout.monospaced())
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.secondary.opacity(line == n ? 0.3 : 0), in: .rect(cornerRadius: 8))
-                    .focusable()
-                    .focused($line, equals: n)
-            }
-        }
-        .focusSection()
     }
 }

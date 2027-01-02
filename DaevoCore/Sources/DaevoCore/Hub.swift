@@ -6,8 +6,8 @@ public enum HubError: Error, Equatable, Sendable {
     case blocked
     /// the hub no longer takes this key
     case forgotten
-    /// the hub's own words
-    case refused(String)
+    /// the hub's own words, and its reason where it gives one
+    case refused(String, reason: String? = nil)
     case unexpected(Int)
 }
 
@@ -55,6 +55,70 @@ public struct Hub: Sendable {
         return (a.videos.compactMap(\.value), a.total, a.videos.count)
     }
 
+    public func play(_ id: String) async throws -> Ticket {
+        struct Answer: Decodable { let urls: [String]; let until: Double }
+        let a: Answer = try await ask("/api/daevo/play", body: ["id": id])
+        let urls = a.urls.compactMap { text -> URL? in
+            guard let url = URL(string: text), url.scheme?.lowercased() == "http", url.host()?.isEmpty == false,
+                  url.user() == nil, url.password() == nil else { return nil }
+            return url
+        }
+        return Ticket(urls: urls, until: Date(timeIntervalSince1970: a.until / 1000))
+    }
+
+    /// What came of looking for a film's file.
+    public enum Reached: Equatable, Sendable {
+        case found(URL)
+        /// it may have the file, and cannot say just now
+        case busy
+        /// something answered, but not with this file
+        case notTheFilm
+        case noAnswer
+    }
+
+    /// The first of `urls` that answers for a file of exactly `size` bytes, given two seconds each. When none does, a busy
+    /// one counts before one without the film. `.noAnswer` also when cancelled.
+    public static func reach(_ urls: [URL], size: Int64, session: URLSession) async -> Reached {
+        await reach(urls, size: size, session: session, limit: .seconds(2))
+    }
+
+    static func reach(_ urls: [URL], size: Int64, session: URLSession, limit: Duration) async -> Reached {
+        var best = Reached.noAnswer
+        for url in urls {
+            if Task.isCancelled { break }
+            // the request's own limit is only on idle time, so it is raced against a clock
+            let answer = await withTaskGroup(of: Reached.self) { race in
+                race.addTask { await answers(url, size: size, session: session) }
+                race.addTask {
+                    try? await Task.sleep(for: limit)
+                    return .noAnswer
+                }
+                defer { race.cancelAll() }
+                return await race.next() ?? .noAnswer
+            }
+            switch answer {
+            case .found: return answer
+            case .busy: best = .busy
+            case .notTheFilm: if best == .noAnswer { best = .notTheFilm }
+            case .noAnswer: break
+            }
+        }
+        return best
+    }
+
+    private static func answers(_ url: URL, size: Int64, session: URLSession) async -> Reached {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        // `bytes`, not `data`: a node that ignored the range would otherwise send the whole film
+        guard let (body, response) = try? await session.bytes(for: request, delegate: Unmoved()) else { return .noAnswer }
+        body.task.cancel()
+        guard let http = response as? HTTPURLResponse else { return .noAnswer }
+        if http.statusCode == 503 { return .busy }
+        guard http.statusCode == 206, let range = http.value(forHTTPHeaderField: "Content-Range"), let slash = range.lastIndex(of: "/"),
+              Int64(range[range.index(after: slash)...]) == size else { return .notTheFilm }
+        return .found(url)
+    }
+
     public func artURL(_ path: String) -> URL { url(path) }
 
     /// `path` may carry a query, and stays on the hub's host whatever it says.
@@ -64,7 +128,7 @@ public struct Hub: Sendable {
         return URL(string: root + "/" + path.drop { $0 == "/" }) ?? base
     }
 
-    private struct Refusal: Decodable { let error: String }
+    private struct Refusal: Decodable { let error: String; let reason: String? }
 
     /// A GET, or a POST of `body`.
     private func ask<Answer: Decodable>(_ path: String, body: (some Encodable)? = String?.none) async throws -> Answer {
@@ -89,11 +153,17 @@ public struct Hub: Sendable {
         guard (200..<300).contains(status) else {
             if key != nil && (status == 401 || status == 403) { throw HubError.forgotten }
             if (400..<500).contains(status), let refusal = try? JSONDecoder().decode(Refusal.self, from: data) {
-                throw HubError.refused(refusal.error)
+                throw HubError.refused(refusal.error, reason: refusal.reason)
             }
             throw HubError.unexpected(status)
         }
         do { return try JSONDecoder().decode(Answer.self, from: data) }
         catch { throw HubError.unexpected(status) }
     }
+}
+
+/// Refuses to be redirected, so a redirect is itself the answer.
+private final class Unmoved: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { nil }
 }

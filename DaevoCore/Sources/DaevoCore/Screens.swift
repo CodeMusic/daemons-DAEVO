@@ -35,6 +35,8 @@ public protocol Notes: AnyObject {
     public var loading: Bool { underway != nil }
     /// home has something to show; until then it is not an empty house
     public private(set) var loaded = false
+    /// the film on screen
+    public private(set) var playing: Playing?
 
     /// a hub has taken this TV before, so it can be tried again without a code
     public var paired: Bool { keys.get() != nil && notes.address.flatMap(Self.hubURL) != nil }
@@ -46,6 +48,7 @@ public protocol Notes: AnyObject {
     private let notes: any Notes
     private let name: String
     private let session: URLSession
+    private let places: Places
     private var hub: Hub?
     /// answers to requests made before the latest opening are dropped
     private var opening = 0
@@ -67,8 +70,9 @@ public protocol Notes: AnyObject {
     private static let near = 24
 
     public init(keys: some KeyStore, notes: some Notes, name: String = "Apple TV",   // DRAFT
-                session: URLSession = .shared) {
+                session: URLSession = .shared, places: Places = Places(defaults: .standard)) {
         (self.keys, self.notes, self.name, self.session) = (keys, notes, name, session)
+        self.places = places
         address = notes.address
         door = keys.get() != nil && notes.address != nil ? .home : .pairing(said: nil)
     }
@@ -167,7 +171,7 @@ public protocol Notes: AnyObject {
                 sent = list
             } catch is CancellationError {
                 return
-            } catch HubError.refused(_) where now == opening {
+            } catch HubError.refused where now == opening {
                 // someone chosen here was removed on a phone: take the hub's people, and its list unless a choice was made meanwhile
                 let before = choices
                 guard let (people, theirs) = await members(of: hub, since: now) else { return }
@@ -231,6 +235,23 @@ public protocol Notes: AnyObject {
         return hub.artURL(art)
     }
 
+    public func play(_ video: Video) {
+        guard let hub else { return }
+        playing = Playing(video, places: places, session: session) { [weak self] in
+            do {
+                return try await hub.play(video.id)
+            } catch HubError.forgotten {
+                if let self {
+                    playing = nil
+                    failed(HubError.forgotten, since: opening)
+                }
+                throw HubError.forgotten
+            }
+        }
+    }
+
+    public func stopPlaying() { playing = nil }
+
     private func load(_ hub: Hub, keeping: Bool = false) async {
         opening += 1
         let now = opening
@@ -293,7 +314,7 @@ public protocol Notes: AnyObject {
         sending = nil
     }
 
-    private static func words(_ error: any Error) -> String {
+    static func words(_ error: any Error) -> String {
         switch error as? HubError {
         case .unreachable:
             "No hub answered. See that it is on, that this TV is on the home network, that the address is right, and that DAEVO is allowed on the local network in Settings."   // DRAFT
@@ -301,7 +322,7 @@ public protocol Notes: AnyObject {
             "This TV talks to a hub on the home network only. Type the hub's .local name or its number."   // DRAFT
         case .forgotten:
             "The hub no longer takes this TV's key, or this TV reached it from outside the house. Check the address, then type a new code."   // DRAFT
-        case .refused(let said): said
+        case .refused(let said, _): said
         case .unexpected(let status): "The hub's answer could not be read (\(status))."   // DRAFT
         case nil: "Something went wrong."   // DRAFT
         }
