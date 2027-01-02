@@ -21,7 +21,10 @@ struct PlayerView: View {
             case .failed(let words):
                 VStack(spacing: 40) {
                     Text(words).font(.title3).multilineTextAlignment(.center).frame(maxWidth: 1200)
-                    Button("Back") { dismiss() }   // DRAFT
+                    HStack(spacing: 40) {
+                        Button("Try again") { playing.again() }   // DRAFT
+                        Button("Back") { dismiss() }   // DRAFT
+                    }
                 }
             }
         }
@@ -43,6 +46,7 @@ private struct Player: UIViewControllerRepresentable {
         readout.preferredContentSize = CGSize(width: 0, height: 360)
         let controller = AVPlayerViewController()
         controller.player = watch.player
+        controller.delegate = watch
         controller.customInfoViewControllers = [readout]
         return controller
     }
@@ -56,15 +60,17 @@ private struct Player: UIViewControllerRepresentable {
 }
 
 /// Starts one player at the kept place, keeps the place while it plays, and tells `Playing` when it fails.
-@MainActor private final class Watch {
+@MainActor private final class Watch: NSObject, @preconcurrency AVPlayerViewControllerDelegate {
     let item: AVPlayerItem
     let player: AVPlayer
     private let playing: Playing
     private var opening: Task<Void, Never>?
     /// the opening seek is over, so the player's time may be kept
     private var opened = false
-    /// the person moved while the opening seek was landing
-    private var moved = false
+    /// the opening seek was cut short, so the player may still say 0
+    private var cut = false
+    /// the person moved to another time
+    private var sought = false
     private var paused: Bool
     private var ended = false
     private var status: NSKeyValueObservation?
@@ -76,6 +82,7 @@ private struct Player: UIViewControllerRepresentable {
         paused = playing.paused
         item = AVPlayerItem(url: url)
         player = AVPlayer()
+        super.init()
         item.externalMetadata = [Self.title(playing.video.title.heading)]
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         status = item.observe(\.status) { [weak self] _, _ in
@@ -116,10 +123,9 @@ private struct Player: UIViewControllerRepresentable {
         let length = item.duration.seconds
         let place = playing.start(length: length.isFinite && length > 0 ? length : playing.video.facts.seconds ?? 0)
         if place > 0 {
-            let second = CMTime(seconds: 1, preferredTimescale: 600)
-            // false when a move of the person's own took over, which then stands
-            moved = await !player.seek(to: CMTime(seconds: place, preferredTimescale: 600),
-                                       toleranceBefore: second, toleranceAfter: second)
+            cut = await !seek(to: place)
+            // a move of the person's own stands; otherwise the place is still wanted
+            if cut, !sought, !ended, player.currentTime().seconds < 1 { cut = await !seek(to: place) }
         }
         guard !ended, item.status == .readyToPlay else { return }
         opened = true
@@ -127,6 +133,20 @@ private struct Player: UIViewControllerRepresentable {
             MainActor.assumeIsolated { self?.passed(time.seconds) }
         }
         if !paused { player.play() }
+    }
+
+    private func seek(to seconds: Double) async -> Bool {
+        let second = CMTime(seconds: 1, preferredTimescale: 600)
+        return await player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
+                                 toleranceBefore: second, toleranceAfter: second)
+    }
+
+    /// Called only for the person's own moves, before the player makes them.
+    func playerViewController(_ controller: AVPlayerViewController, timeToSeekAfterUserNavigatedFrom oldTime: CMTime,
+                              to targetTime: CMTime) -> CMTime {
+        sought = true
+        playing.sought()
+        return targetTime
     }
 
     /// A rate that fell because the film failed is not a pause.
@@ -140,12 +160,15 @@ private struct Player: UIViewControllerRepresentable {
 
     private func passed(_ seconds: Double) {
         // until the person's own move lands the player still says 0, which would lose the kept place
-        if moved, seconds == 0 { return }
+        if cut, seconds == 0 { return }
         if !ended, item.status == .readyToPlay { playing.keep(at: seconds) }
     }
 
     private func failed(_ said: String?) {
         guard !ended else { return }
+        // a failed item may say 0, which is no place
+        let at = player.currentTime().seconds
+        if opened, at.isFinite, at > 0 { playing.keep(at: at) }
         end()
         playing.stopped(played: opened, paused: paused, said: said)
     }

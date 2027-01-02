@@ -11,7 +11,8 @@ with you.
 The app pairs with a hub, shows the daemons on the sofa and who is watching, and lists the library. A film in a format
 Apple's player opens as it is (MP4 or MOV with H.264 or HEVC) is to play straight from the machine that holds it, with THE
 READOUT in the player's info panel: STREAM from what the player reports, and FILE. It is to start again where it was stopped
-on that TV. Any other film says why it cannot be played yet. Every word on screen is a draft.
+on that TV. Any other film says why it cannot be played yet. When the machine that holds a film is busy, DAEVO asks again for a
+few seconds; when a film cannot be opened, it says why and offers to try again. Every word on screen is a draft.
 
 ## What it is to be
 

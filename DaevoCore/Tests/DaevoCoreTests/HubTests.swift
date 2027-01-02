@@ -251,13 +251,13 @@ extension HubTests {
         }
 
         @Test(arguments: [
-            (404, #"{"error":"not here"}"#, "not here"),
-            (409, #"{"error":"cannot play","reason":"container"}"#, "cannot play"),
-            (409, #"{"error":"away"}"#, "away"),
-        ])
-        func aRefusalIsNeverAForgottenKey(status: Int, body: String, said: String) async {
+            (404, #"{"error":"not here"}"#, "not here", nil),
+            (409, #"{"error":"cannot play","reason":"container"}"#, "cannot play", "container"),
+            (409, #"{"error":"away"}"#, "away", nil),
+        ] as [(Int, String, String, String?)])
+        func aRefusalIsNeverAForgottenKey(status: Int, body: String, said: String, reason: String?) async {
             let hub = Hub(base: base, key: "k", session: Stub.session { _ in (status, body) })
-            await #expect(throws: HubError.refused(said)) { try await hub.play("v1") }
+            await #expect(throws: HubError.refused(said, reason: reason)) { try await hub.play("v1") }
         }
 
         /// a node that answers 206 with `range` for each host named, and fails to connect for any other
@@ -272,7 +272,7 @@ extension HubTests {
 
         @Test func theFirstThatAnswersWins() async {
             let session = node(["192.168.0.10": "bytes 0-0/5000000000", "100.64.0.10": "bytes 0-0/5000000000"])
-            #expect(await Hub.reach([home, away], size: 5_000_000_000, session: session) == home)
+            #expect(await Hub.reach([home, away], size: 5_000_000_000, session: session) == .found(home))
             #expect(Stub.asked.map(\.url) == [home])
             let asked = Stub.asked[0]
             #expect(asked.value(forHTTPHeaderField: "Range") == "bytes=0-0")
@@ -282,23 +282,41 @@ extension HubTests {
 
         @Test func oneThatDoesNotAnswerIsPassedOver() async {
             let session = node(["100.64.0.10": "bytes 0-0/1000"])
-            #expect(await Hub.reach([home, away], size: 1000, session: session) == away)
+            #expect(await Hub.reach([home, away], size: 1000, session: session) == .found(away))
             #expect(Stub.asked.map(\.url) == [home, away])
         }
 
         @Test(arguments: ["bytes 0-0/999", "bytes 0-0/*", "bytes 0-0", "1000", ""])
         func anotherSizeIsNotTheFilm(range: String) async {
             let session = node(["192.168.0.10": range, "100.64.0.10": "bytes 0-0/1000"])
-            #expect(await Hub.reach([home, away], size: 1000, session: session) == away)
+            #expect(await Hub.reach([home, away], size: 1000, session: session) == .found(away))
         }
 
         @Test(arguments: [200, 404, 416]) func onlyAPartAnswerCounts(status: Int) async {
             let session = node(["192.168.0.10": "bytes 0-0/1000"], status: status)
-            #expect(await Hub.reach([home], size: 1000, session: session) == nil)
+            #expect(await Hub.reach([home], size: 1000, session: session) == .notTheFilm)
+        }
+
+        @Test func aNodeThatIsBusySaysSo() async {
+            #expect(await Hub.reach([home], size: 1000, session: node(["192.168.0.10": ""], status: 503)) == .busy)
+        }
+
+        /// one status for each address, or no answer
+        @Test(arguments: [
+            (503, 206, .found(away)), (503, 404, .busy), (404, 503, .busy), (503, nil, .busy), (nil, 503, .busy),
+            (404, nil, .notTheFilm), (nil, 404, .notTheFilm), (nil, nil, .noAnswer),
+        ] as [(Int?, Int?, Hub.Reached)])
+        func theMostUsefulAnswerOfSeveral(first: Int?, second: Int?, reached: Hub.Reached) async {
+            let session = Stub.session { request in
+                guard let status = request.url == home ? first : second else { throw URLError(.timedOut) }
+                return (status, "x")
+            }
+            Stub.headers = { _ in ["Content-Range": "bytes 0-0/1000"] }
+            #expect(await Hub.reach([home, away], size: 1000, session: session) == reached)
         }
 
         @Test func nothingToReach() async {
-            #expect(await Hub.reach([], size: 1, session: node([:])) == nil)
+            #expect(await Hub.reach([], size: 1, session: node([:])) == .noAnswer)
         }
 
         /// shorter than the request's own limit of two seconds on idle time, so only the limit in all can end it
@@ -307,14 +325,14 @@ extension HubTests {
             config.protocolClasses = [Silent.self]
             let begun = ContinuousClock.now
             let found = await Hub.reach([home], size: 1, session: URLSession(configuration: config), limit: .milliseconds(200))
-            #expect(found == nil)
+            #expect(found == .noAnswer)
             #expect(ContinuousClock.now - begun < .milliseconds(1500))
         }
 
-        @Test func aRedirectIsNoAnswer() async {
+        @Test func aRedirectIsNotFollowed() async {
             let config = URLSessionConfiguration.ephemeral
             config.protocolClasses = [Onward.self]
-            #expect(await Hub.reach([home], size: 1000, session: URLSession(configuration: config)) == nil)
+            #expect(await Hub.reach([home], size: 1000, session: URLSession(configuration: config)) == .notTheFilm)
         }
 
         /// a node sends the whole film to anyone who asks for no part of it
@@ -323,7 +341,7 @@ extension HubTests {
                 (request.value(forHTTPHeaderField: "Range") == "bytes=0-0" ? 206 : 200, "x")
             }
             Stub.headers = { _ in ["Content-Range": "bytes 0-0/1000"] }
-            #expect(await Hub.reach([home], size: 1000, session: session) == home)
+            #expect(await Hub.reach([home], size: 1000, session: session) == .found(home))
         }
 
         @Test func aCancelledReachAsksNoFurther() async {
@@ -332,7 +350,7 @@ extension HubTests {
                 withUnsafeCurrentTask { $0?.cancel() }
                 return await Hub.reach([home, away], size: 1, session: session)
             }
-            #expect(await task.value == nil)
+            #expect(await task.value == .noAnswer)
             #expect(Stub.asked.isEmpty)
         }
     }

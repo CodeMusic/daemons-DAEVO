@@ -171,7 +171,7 @@ public protocol Notes: AnyObject {
                 sent = list
             } catch is CancellationError {
                 return
-            } catch HubError.refused(_) where now == opening {
+            } catch HubError.refused where now == opening {
                 // someone chosen here was removed on a phone: take the hub's people, and its list unless a choice was made meanwhile
                 let before = choices
                 guard let (people, theirs) = await members(of: hub, since: now) else { return }
@@ -322,7 +322,7 @@ public protocol Notes: AnyObject {
             "This TV talks to a hub on the home network only. Type the hub's .local name or its number."   // DRAFT
         case .forgotten:
             "The hub no longer takes this TV's key, or this TV reached it from outside the house. Check the address, then type a new code."   // DRAFT
-        case .refused(let said): said
+        case .refused(let said, _): said
         case .unexpected(let status): "The hub's answer could not be read (\(status))."   // DRAFT
         case nil: "Something went wrong."   // DRAFT
         }
