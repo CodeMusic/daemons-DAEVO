@@ -55,6 +55,34 @@ public struct Hub: Sendable {
         return (a.videos.compactMap(\.value), a.total, a.videos.count)
     }
 
+    public func play(_ id: String) async throws -> Ticket {
+        struct Answer: Decodable { let urls: [String]; let until: Double }
+        let a: Answer = try await ask("/api/daevo/play", body: ["id": id])
+        let urls = a.urls.compactMap { text -> URL? in
+            guard let url = URL(string: text), url.scheme?.lowercased() == "http", url.host()?.isEmpty == false,
+                  url.user() == nil, url.password() == nil else { return nil }
+            return url
+        }
+        return Ticket(urls: urls, until: Date(timeIntervalSince1970: a.until / 1000))
+    }
+
+    /// The first of `urls` that answers for a file of exactly `size` bytes. Nil also when cancelled.
+    public static func reach(_ urls: [URL], size: Int64, session: URLSession) async -> URL? {
+        for url in urls {
+            if Task.isCancelled { break }
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
+            request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+            // `bytes`, not `data`: a node that ignored the range would otherwise send the whole film
+            guard let (body, response) = try? await session.bytes(for: request) else { continue }
+            body.task.cancel()
+            guard let http = response as? HTTPURLResponse, http.statusCode == 206,
+                  let range = http.value(forHTTPHeaderField: "Content-Range"), let slash = range.lastIndex(of: "/"),
+                  Int64(range[range.index(after: slash)...]) == size else { continue }
+            return url
+        }
+        return nil
+    }
+
     public func artURL(_ path: String) -> URL { url(path) }
 
     /// `path` may carry a query, and stays on the hub's host whatever it says.

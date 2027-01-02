@@ -100,3 +100,34 @@ func audio(_ codec: String, profile: String? = nil, channels: Int? = nil, layout
         #expect(two.detail == "Season 1, episodes 1 to 2 · The Ferry")
     }
 }
+
+@Suite struct StreamWordsTests {
+    @Test func allKnown() {
+        #expect(Readout.stream(observedBitRate: 84_200_000, indicatedBitRate: 62_400_000, stalls: 0, droppedFrames: 12)
+                == "network 84.2 Mb/s · stream 62.4 Mb/s · 0 stalls · 12 dropped frames")
+        #expect(Readout.stream(observedBitRate: 640_000, indicatedBitRate: nil, stalls: 1, droppedFrames: 1)
+                == "network 640 kb/s · 1 stall · 1 dropped frame")
+    }
+
+    @Test(arguments: [nil, -1, Double.nan, Double.infinity, 0] as [Double?])
+    func aRateThatIsNotKnownIsLeftOut(rate: Double?) {
+        #expect(Readout.stream(observedBitRate: rate, indicatedBitRate: rate, stalls: 2, droppedFrames: nil) == "2 stalls")
+    }
+
+    @Test func aCountThatIsNotKnownIsLeftOut() {
+        #expect(Readout.stream(observedBitRate: 2_000_000, indicatedBitRate: -1, stalls: -1, droppedFrames: -1) == "network 2.0 Mb/s")
+    }
+
+    @Test func nothingKnown() {
+        #expect(Readout.stream(observedBitRate: nil, indicatedBitRate: nil, stalls: nil, droppedFrames: nil) == nil)
+        #expect(Readout.stream(observedBitRate: .nan, indicatedBitRate: -1, stalls: -1, droppedFrames: -1) == nil)
+    }
+
+    @Test func whyItCannotBePlayed() {
+        let words = ["not read yet", "container", "video", "audio", "something new"].map(Readout.why)
+        #expect(Set(words).count == 5)
+        #expect(!words.contains(""))
+        #expect(Readout.why(nil) == Readout.why("something new"))
+        #expect(Readout.why("container") == "Cannot be played yet: Apple TV does not open this kind of file.")
+    }
+}

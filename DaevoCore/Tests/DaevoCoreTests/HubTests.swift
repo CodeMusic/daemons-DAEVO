@@ -7,6 +7,7 @@ final class Stub: URLProtocol {
     nonisolated(unsafe) static var answer: @Sendable (URLRequest) throws -> (Int, String) = { _ in (200, "{}") }
     /// answers to these wait, already made, until released
     nonisolated(unsafe) static var holds: @Sendable (URLRequest) -> Bool = { _ in false }
+    nonisolated(unsafe) static var headers: @Sendable (URLRequest) -> [String: String]? = { _ in nil }
 
     // written on the loading thread, read by the tests
     private static let lock = NSLock()
@@ -29,6 +30,7 @@ final class Stub: URLProtocol {
         lock.withLock { log = [] }
         release()
         holds = { _ in false }
+        headers = { _ in nil }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [Stub.self]
         return URLSession(configuration: config)
@@ -65,7 +67,8 @@ final class Stub: URLProtocol {
     private func deliver(_ answer: Result<(Int, String), any Error>) {
         do {
             let (status, text) = try answer.get()
-            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+            let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
+                                           headerFields: Stub.headers(request))!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data(text.utf8))
             client?.urlProtocolDidFinishLoading(self)
@@ -188,5 +191,94 @@ private func sent() throws -> [String: Any] {
         let hub = Hub(base: URL(string: "http://hub.test:8080/")!, key: nil)
         #expect(hub.artURL("/art/front/1.png?v=2").absoluteString == "http://hub.test:8080/art/front/1.png?v=2")
         #expect(hub.artURL("art/1.png").absoluteString == "http://hub.test:8080/art/1.png")
+    }
+}
+
+private let home = URL(string: "http://192.168.0.10:4761/v/ticket")!
+private let away = URL(string: "http://100.64.0.10:4761/v/ticket")!
+
+// nested so that it is serialized with the other users of Stub
+extension HubTests {
+    @Suite struct PlayTests {
+        @Test func aTicket() async throws {
+            let hub = Hub(base: base, key: "a-key", session: Stub.session { _ in
+                (200, #"{"ticket":"t","urls":["http://192.168.0.10:4761/v/ticket","http://100.64.0.10:4761/v/ticket"],"until":1800000000500}"#)
+            })
+            let ticket = try await hub.play("v1")
+            #expect(ticket == Ticket(urls: [home, away], until: Date(timeIntervalSince1970: 1_800_000_000.5)))
+            let asked = try #require(Stub.asked.last)
+            #expect(asked.httpMethod == "POST")
+            #expect(asked.url?.absoluteString == "http://hub.test:8080/api/daevo/play")
+            #expect(asked.value(forHTTPHeaderField: "Authorization") == "Bearer a-key")
+            #expect(try sent() as NSDictionary == ["id": "v1"])
+        }
+
+        @Test func onlyPlainHttpUrlsWithNoUserAreKept() async throws {
+            let hub = Hub(base: base, key: "k", session: Stub.session { _ in
+                (200, #"{"ticket":"t","urls":["file:///etc/hosts","https://192.168.0.10/v/t","http://ada@192.168.0.10/v/t","http://:pw@192.168.0.10/v/t","/v/t","http://","","http://192.168.0.10:4761/v/ticket"],"until":0}"#)
+            })
+            #expect(try await hub.play("v1").urls == [home])
+        }
+
+        @Test(arguments: [
+            (404, #"{"error":"not here"}"#, "not here"),
+            (409, #"{"error":"cannot play","reason":"container"}"#, "cannot play"),
+            (409, #"{"error":"away"}"#, "away"),
+        ])
+        func aRefusalIsNeverAForgottenKey(status: Int, body: String, said: String) async {
+            let hub = Hub(base: base, key: "k", session: Stub.session { _ in (status, body) })
+            await #expect(throws: HubError.refused(said)) { try await hub.play("v1") }
+        }
+
+        /// a node that answers 206 with `range` for each host named, and fails to connect for any other
+        private func node(_ ranges: [String: String], status: Int = 206) -> URLSession {
+            let session = Stub.session { request in
+                guard ranges[request.url!.host()!] != nil else { throw URLError(.timedOut) }
+                return (status, "x")
+            }
+            Stub.headers = { request in ranges[request.url!.host()!].map { ["Content-Range": $0] } }
+            return session
+        }
+
+        @Test func theFirstThatAnswersWins() async {
+            let session = node(["192.168.0.10": "bytes 0-0/5000000000", "100.64.0.10": "bytes 0-0/5000000000"])
+            #expect(await Hub.reach([home, away], size: 5_000_000_000, session: session) == home)
+            #expect(Stub.asked.map(\.url) == [home])
+            let asked = Stub.asked[0]
+            #expect(asked.value(forHTTPHeaderField: "Range") == "bytes=0-0")
+            #expect(asked.value(forHTTPHeaderField: "Authorization") == nil)
+            #expect(asked.timeoutInterval == 2)
+        }
+
+        @Test func oneThatDoesNotAnswerIsPassedOver() async {
+            let session = node(["100.64.0.10": "bytes 0-0/1000"])
+            #expect(await Hub.reach([home, away], size: 1000, session: session) == away)
+            #expect(Stub.asked.map(\.url) == [home, away])
+        }
+
+        @Test(arguments: ["bytes 0-0/999", "bytes 0-0/*", "bytes 0-0", "1000", ""])
+        func anotherSizeIsNotTheFilm(range: String) async {
+            let session = node(["192.168.0.10": range, "100.64.0.10": "bytes 0-0/1000"])
+            #expect(await Hub.reach([home, away], size: 1000, session: session) == away)
+        }
+
+        @Test(arguments: [200, 404, 416]) func onlyAPartAnswerCounts(status: Int) async {
+            let session = node(["192.168.0.10": "bytes 0-0/1000"], status: status)
+            #expect(await Hub.reach([home], size: 1000, session: session) == nil)
+        }
+
+        @Test func nothingToReach() async {
+            #expect(await Hub.reach([], size: 1, session: node([:])) == nil)
+        }
+
+        @Test func aCancelledReachAsksNoFurther() async {
+            let session = node([:])
+            let task = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return await Hub.reach([home, away], size: 1, session: session)
+            }
+            #expect(await task.value == nil)
+            #expect(Stub.asked.isEmpty)
+        }
     }
 }
